@@ -1,0 +1,3 @@
+.owasp-sentinel/
+__pycache__/
+*.local.json

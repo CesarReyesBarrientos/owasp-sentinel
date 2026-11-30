@@ -1,0 +1,96 @@
+# Findings schema
+
+All state lives in `.owasp-sentinel/` at the root of the audited repository:
+
+| File | Written by | Content |
+| --- | --- | --- |
+| `state.json` | orchestrator | Scan metadata, category status, overrides, fix history. |
+| `recon.md` | orchestrator (from `recon-mapper`) | Stack, entry points, trust boundaries, applicability per category. |
+| `raw/<category>.json` | orchestrator (from each scanner) | Unverified findings of one category. |
+| `findings.json` | orchestrator | Verified findings; the single source of truth. |
+| `plan.json` | orchestrator (from `impact-planner`) | Current fix plan and progress per group. |
+| `report.md` / `report.sarif` | `scripts/findings.py report` | Human report grouped by category / SARIF 2.1.0 for code-scanning tools. |
+
+Subagents return text/JSON to the orchestrator; only the orchestrator writes these files. `findings.json` is changed ONLY through `scripts/findings.py` (`merge`, `update`, `accept`), never edited by hand, so ids, links and history stay consistent.
+
+## `state.json`
+
+```json
+{
+  "language": "es",
+  "scope": "full",
+  "startedAt": "2026-11-30T10:00:00Z",
+  "size": "medium",
+  "categories": {
+    "A01": { "status": "scanned", "model": "opus", "effort": "high", "findings": 4 },
+    "A07": { "status": "not-applicable", "reason": "No authentication in this library." }
+  },
+  "overrides": { "A05": { "model": "opus", "effort": "high" } },
+  "fixHistory": [ { "group": "G1", "at": "...", "findings": ["A01-001"], "outcome": { "fixed": ["A01-001"] } } ]
+}
+```
+
+`categories.<id>.status`: `pending` | `scanned` | `failed` | `not-applicable` | `skipped`.
+
+## `findings.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "owaspEdition": "2025",
+  "generatedAt": "2026-11-30T10:00:00Z",
+  "findings": [
+    {
+      "id": "A05-001",
+      "category": "A05",
+      "title": "SQL built by string concatenation in order search",
+      "severity": "high",
+      "confidence": "high",
+      "cwe": ["CWE-89"],
+      "location": { "file": "src/orders/repository.js", "line": 42, "symbol": "searchOrders" },
+      "evidence": "Short code excerpt or description of the vulnerable path (no secrets).",
+      "exploit": "How an attacker reaches and abuses it, step by step.",
+      "fix": "Concrete remediation for this codebase, naming the helper/API to use.",
+      "rootCause": "raw-sql-in-repositories",
+      "related": [
+        { "id": "A05-002", "relation": "same-root-cause" }
+      ],
+      "status": "open",
+      "history": []
+    }
+  ],
+  "rejected": [
+    { "id": "A05-P003", "reason": "Query uses bound parameters via knex where().", "at": "2026-11-30T10:05:00Z" }
+  ]
+}
+```
+
+### Field rules
+
+- `id`: `<category>-<3-digit sequence>`; never reused, even after a finding is fixed.
+- `category`: `A01`..`A10`.
+- `severity`: `critical` | `high` | `medium` | `low`.
+  - `critical`: remotely exploitable without authentication, or leads to full data/system compromise.
+  - `high`: exploitable by an authenticated user or with a realistic precondition; serious impact.
+  - `medium`: needs unusual conditions, or limited impact.
+  - `low`: hardening / defense in depth.
+- `confidence`: `high` | `medium` | `low` (after verification).
+- `rootCause`: short kebab-case key shared by findings that one fix would resolve together. Optional.
+- `related[].relation`:
+  - `same-root-cause`: one fix resolves both.
+  - `same-location`: they touch the same function/block; fixes must be applied together or in order.
+  - `fix-may-affect`: fixing one may resolve, move or worsen the other (see `fix-interactions.md`).
+  - `duplicate-of`: the verifier merged this finding into another one.
+- `status`:
+  - `open`: confirmed, not fixed.
+  - `fixed`: resolved by its own fix; re-check confirmed it.
+  - `resolved-by`: resolved as a side effect of another fix (`history` names it).
+  - `introduced`: new finding created by a fix; treated like `open`.
+  - `accepted-risk`: the user decided not to fix it.
+  - Findings the verifier refuted are not findings: they go to the top-level `rejected` list (shown with `--include-closed`).
+- `history[]`: `{ "at": ISO date, "event": "fixed|resolved-by|moved|introduced|reopened|fix-incomplete|accepted-risk", "by": "<fix group id or user>", "note": "..." }`.
+- Prose fields (`title`, `evidence`, `exploit`, `fix`, notes) are written in the language resolved by `language.md`; keys and enum values are always English.
+
+## Scanner output (`raw/<category>.json`)
+
+Same finding shape without `status`, `history` and with a provisional id `<category>-Pnnn`. Only the orchestrator assigns final ids (`findings.py merge`), after every verifier batch returned, so parallel batches never collide.

@@ -1,0 +1,14 @@
+{
+  "name": "owasp-sentinel",
+  "description": "Claude Code plugins for OWASP Top 10:2025 security audits with parallel, cost-aware subagents.",
+  "owner": {
+    "name": "Cesar Reyes"
+  },
+  "plugins": [
+    {
+      "name": "owasp-sentinel",
+      "source": "./plugins/owasp-sentinel",
+      "description": "Scans a codebase against the OWASP Top 10:2025 with parallel per-category agents, verifies findings, groups them by category and fixes the ones you pick while tracking how each fix affects the others."
+    }
+  ]
+}

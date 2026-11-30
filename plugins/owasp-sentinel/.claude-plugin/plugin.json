@@ -1,0 +1,12 @@
+{
+  "name": "owasp-sentinel",
+  "version": "0.1.0",
+  "description": "OWASP Top 10:2025 audit: parallel per-category scanners, adversarial verification, findings grouped by category, and impact-aware fixes.",
+  "license": "MIT",
+  "homepage": "https://github.com/CesarReyesB/owasp-sentinel",
+  "repository": "https://github.com/CesarReyesB/owasp-sentinel",
+  "author": {
+    "name": "Cesar Reyes"
+  },
+  "keywords": ["security", "owasp", "owasp-top-10", "sast", "audit", "subagents"]
+}
