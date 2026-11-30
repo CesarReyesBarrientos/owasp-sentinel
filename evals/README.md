@@ -23,7 +23,7 @@ A small Express shop with **29 planted vulnerabilities** covering all ten OWASP 
 2. Open Claude Code in that folder, install the plugin and run a full scan without prompts:
 
    ```text
-   /plugin marketplace add CesarReyesB/owasp-sentinel
+   /plugin marketplace add CesarReyesBarrientos/owasp-sentinel
    /plugin install owasp-sentinel@owasp-sentinel
    /owasp-sentinel:owasp-scan --yes
    ```

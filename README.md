@@ -9,7 +9,7 @@ It talks to you in **English or Spanish** and you can switch at any time.
 ## Install
 
 ```text
-/plugin marketplace add CesarReyesB/owasp-sentinel
+/plugin marketplace add CesarReyesBarrientos/owasp-sentinel
 /plugin install owasp-sentinel@owasp-sentinel
 ```
 

@@ -231,7 +231,7 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(self.git(dest, "status", "--porcelain"), "")
             self.assertEqual(self.git(dest, "rev-parse", "--abbrev-ref", "HEAD").strip(), "main")
             self.assertNotIn("expected.json", self.git(dest, "ls-files"))
-            self.assertIn("/plugin marketplace add CesarReyesB/owasp-sentinel", out)
+            self.assertIn("/plugin marketplace add CesarReyesBarrientos/owasp-sentinel", out)
             self.assertIn("/plugin install owasp-sentinel@owasp-sentinel", out)
             self.assertIn("/owasp-sentinel:owasp-scan --yes", out)
             self.assertIn(str((dest / ".owasp-sentinel" / "findings.json").resolve()), out)

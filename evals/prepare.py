@@ -35,7 +35,7 @@ def next_steps(name, dest):
         "Next steps:",
         f"  1. Open Claude Code in {dest}",
         "  2. Install the plugin:",
-        "       /plugin marketplace add CesarReyesB/owasp-sentinel",
+        "       /plugin marketplace add CesarReyesBarrientos/owasp-sentinel",
         "       /plugin install owasp-sentinel@owasp-sentinel",
         "  3. Run a full scan without prompts:",
         "       /owasp-sentinel:owasp-scan --yes",
