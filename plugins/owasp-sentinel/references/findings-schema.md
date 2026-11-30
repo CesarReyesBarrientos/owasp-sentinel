@@ -43,17 +43,22 @@ Subagents return text/JSON to the orchestrator; only the orchestrator writes the
 
 ## Verification votes
 
-Each `finding-verifier` vote: `{ "id", "lens": "reachability|defenses|impact", "verdict": "confirmed|false_positive", "evidence": "path:line ...", "severity"?, "reason", "duplicateOf"?, "related"? }`.
+Each `finding-verifier` vote: `{ "id", "lens": "reachability|defenses|impact", "verdict": "confirmed|latent|false_positive", "evidence": "path:line ...", "severity"?, "reason", "duplicateOf"?, "related"? }`.
+
+- `confirmed`: present, ships, reachable and the attacker gains something.
+- `latent`: present in shipped code, but reachability or gain is not proven today (e.g. a vulnerable dependency never imported, a weak token stored but never consumed).
+- `false_positive`: nothing weak is present in shipped code.
 
 `findings.py tally` rules:
 
-- Kept when 2 lenses vote `confirmed` with a `path:line` in `evidence`; a confirmation without a citation counts as `false_positive`.
-- Rejected when 2 lenses vote `false_positive`.
-- A 1–1 split asks for the third lens (`needsVote`); `verified.json` is written only when every finding is decided.
-- Severity = median of the confirming votes, and never higher than the scanner's severity.
-- Any dissenting vote lowers `high` confidence to `medium`.
-- Two confirming votes with the same `duplicateOf` reject the finding as a duplicate.
-- Kept findings carry `verification: { "confirmed": 2, "votes": 3, "lenses": [...] }`.
+- A `confirmed` or `latent` vote needs a `path:line` in `evidence`; without it the vote counts as `false_positive`.
+- Kept as exploitable when 2 lenses vote `confirmed`.
+- Otherwise kept as latent when `confirmed` + `latent` votes reach 2: `severity` is forced to `low`, `confidence` to `medium`, and the finding gets `latent: true`.
+- Otherwise rejected when 2 lenses vote `false_positive`.
+- A split with fewer than 3 votes asks for the missing lens (`needsVote`); `verified.json` is written only when every finding is decided.
+- Exploitable findings: severity = median of the confirming votes, never higher than the scanner's severity; any non-`confirmed` vote lowers `high` confidence to `medium`.
+- Two supporting (`confirmed` or `latent`) votes with the same `duplicateOf` reject the finding as a duplicate; their `related` links are kept.
+- Kept findings carry `verification: { "confirmed": 2, "latent": 1, "votes": 3, "lenses": [...] }`.
 
 ## `findings.json`
 
@@ -98,6 +103,7 @@ Each `finding-verifier` vote: `{ "id", "lens": "reachability|defenses|impact", "
   - `medium`: needs unusual conditions, or limited impact.
   - `low`: hardening / defense in depth.
 - `confidence`: `high` | `medium` | `low` (after verification).
+- `latent`: optional boolean, set by `tally`. `true` means present in shipped code but not exploitable today; always `low` severity, fix as hardening. The report shows it as "low (latent)" and SARIF as level `note`, `security-severity` `2.0`, tag `latent`.
 - `rootCause`: short kebab-case key shared by findings that one fix would resolve together. Optional.
 - `related[].relation`:
   - `same-root-cause`: one fix resolves both.

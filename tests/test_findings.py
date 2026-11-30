@@ -209,6 +209,42 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(len(sarif["runs"][0]["tool"]["driver"]["rules"]), 10)
 
 
+class LatentRenderTests(unittest.TestCase):
+    def setUp(self):
+        self.store = empty_store()
+        fx.merge(self.store, [
+            raw("A05-P001", severity="high"),
+            raw("A03-P001", category="A03", severity="low", confidence="medium", latent=True,
+                verification={"confirmed": 1, "latent": 1, "votes": 2, "lenses": ["reachability", "defenses"]}),
+        ], now=NOW)
+
+    def test_markdown_marks_latent_findings_in_english(self):
+        md = fx.render_markdown(self.store)
+        self.assertIn("| A03-001 | low (latent) | medium | open |", md)
+        self.assertIn("**Latent:** present in shipped code but not exploitable today; fix as hardening.", md)
+        self.assertIn("**Verification:** 2/2", md)
+        self.assertIn("| A05-001 | high | high | open |", md)
+        self.assertEqual(md.count("**Latent:**"), 1)
+
+    def test_markdown_marks_latent_findings_in_spanish(self):
+        md = fx.render_markdown(self.store, lang="es")
+        self.assertIn("| A03-001 | baja (latente) | medium | open |", md)
+        self.assertIn("**Latente:**", md)
+
+    def test_summary_counts_latent_as_low(self):
+        self.assertIn("| A03 Software Supply Chain Failures | 0 | 0 | 0 | 1 | 1 | 0 |", fx.render_markdown(self.store))
+        line = next(l for l in fx.render_summary(self.store).splitlines() if l.startswith("A03"))
+        self.assertEqual(line.split()[-5:], ["0", "0", "0", "1", "1"])
+
+    def test_sarif_marks_latent_as_note(self):
+        results = {r["partialFingerprints"]["owaspSentinelId"]: r for r in fx.render_sarif(self.store)["runs"][0]["results"]}
+        latent = results["A03-001"]
+        self.assertEqual(latent["level"], "note")
+        self.assertEqual(latent["properties"]["security-severity"], "2.0")
+        self.assertIn("latent", latent["properties"]["tags"])
+        self.assertNotIn("latent", results["A05-001"]["properties"]["tags"])
+        self.assertEqual(results["A05-001"]["properties"]["security-severity"], "8.0")
+
 class CliTests(unittest.TestCase):
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()

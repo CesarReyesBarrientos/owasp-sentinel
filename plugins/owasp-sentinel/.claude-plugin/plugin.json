@@ -1,6 +1,6 @@
 {
   "name": "owasp-sentinel",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "OWASP Top 10:2025 audit: parallel per-category scanners, adversarial verification, findings grouped by category, and impact-aware fixes.",
   "license": "MIT",
   "homepage": "https://github.com/CesarReyesB/owasp-sentinel",

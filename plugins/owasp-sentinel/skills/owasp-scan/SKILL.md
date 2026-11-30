@@ -89,7 +89,7 @@ Report progress in one line per completed category.
 
 ### 4. Verification (2 of 3 lensed votes)
 
-A finding is kept only when two independent verifiers, each attacking it from a different lens, confirm it with a cited `file:line`. The vote is counted by `findings.py tally`, never by you or by a model.
+A finding is kept only when two independent verifiers, each attacking it from a different lens, confirm it with a cited `file:line`. Weak code that ships but is not exploitable today gets `latent` votes and is kept as `low` severity with `latent: true`. The vote is counted by `findings.py tally`, never by you or by a model.
 
 Raw findings are every `STATE/raw/*.json`, including `STATE/raw/secrets.json` from step 1b. Group them into batches of up to ~15, keeping findings from the same file in the same batch (so duplicates across categories meet). Model per batch: `opus`/`high` if the batch contains any `critical` finding, otherwise `sonnet`/`medium`.
 
@@ -122,7 +122,7 @@ python "SCRIPTS/findings.py" --findings "STATE/findings.json" report --out "STAT
 Show the user:
 
 1. The summary table the script printed (open findings per category and severity).
-2. For each category with findings, a short list: `ID · severity · title · file:line`, highest severity first. Mention which findings share a root cause (one fix resolves several).
+2. For each category with findings, a short list: `ID · severity · title · file:line`, highest severity first. Mention which findings share a root cause (one fix resolves several). After the exploitable ones, list the category's latent findings (`latent: true`) separately as hardening: `ID · low (latent) · title · file:line`, noting they are present in shipped code but not exploitable today.
 3. Categories not applicable, failed or skipped, with the reason, and the main coverage gaps the scanners reported (what was NOT reviewed).
 4. The number of findings rejected by the vote (details in the report) and the audited revision (commit, and a warning if uncommitted changes were included).
 5. Which secrets tool ran (`gitleaks`, `trufflehog` or the builtin fallback). For diff scopes, which removed-control leads became findings (by `file:line`) and how many were dismissed.

@@ -5,6 +5,10 @@ Recall counts required expected vulnerabilities found (optional ones only add cr
 found). A finding inside a decoy range that matches no expected item is a decoy hit.
 Findings that match nothing are "unexpected": either noise or a real issue the fixture
 does not list, so review them before counting them as false positives.
+
+Latent items (`"latent": true` in expected.json) are weak code that is not exploitable today;
+latentCorrect counts those whose matching finding was also reported as latent, and
+downgradedToLatent lists findings reported as latent on items that are exploitable.
 """
 import argparse
 import json
@@ -40,7 +44,8 @@ def score(expected, findings):
     items = expected["expected"]
     decoys = expected.get("decoys", [])
     active = [f for f in findings if f.get("status", "open") in ACTIVE]
-    matched, duplicates, decoy_hits, unexpected = {}, [], [], []
+    matched, duplicates, decoy_hits, unexpected, downgraded = {}, [], [], [], []
+    latent_items = {i["id"] for i in items if i.get("latent")}
 
     for f in sorted(active, key=lambda x: x["id"]):
         loc = f.get("location") or {}
@@ -60,7 +65,11 @@ def score(expected, findings):
             if already:
                 duplicates.append({"finding": f["id"], "expected": item_id})
             else:
-                matched[item_id] = {"finding": f["id"], "categoryOk": category_ok, "category": f.get("category")}
+                latent = bool(f.get("latent"))
+                matched[item_id] = {"finding": f["id"], "categoryOk": category_ok, "category": f.get("category"),
+                                    "latent": latent}
+                if latent and item_id not in latent_items:
+                    downgraded.append({"finding": f["id"], "expected": item_id})
             continue
         hit = next((dc for dc in decoys if same_file(loc.get("file", ""), dc["file"])
                     and distance(line, dc["lines"]) <= 1), None)
@@ -87,6 +96,9 @@ def score(expected, findings):
         "categoryAccuracy": round(sum(m["categoryOk"] for m in matched.values()) / len(matched), 3) if matched else None,
         "decoyHits": decoy_hits,
         "precisionUpperBound": round(len(matched) / reported, 3) if reported else None,
+        "latentCorrect": sum(1 for i in latent_items if matched.get(i, {}).get("latent")),
+        "latentExpected": len(latent_items),
+        "downgradedToLatent": downgraded,
         "missed": missed,
         "duplicates": duplicates,
         "unexpected": unexpected,
@@ -103,6 +115,8 @@ def render(result):
         f"Decoy hits (false positives): {len(result['decoyHits'])}",
         f"Unexpected findings (review): {len(result['unexpected'])}",
         f"Duplicates: {len(result['duplicates'])}",
+        f"Latent: {result['latentCorrect']}/{result['latentExpected']} reported as latent",
+        f"Downgraded to latent (informational): {len(result['downgradedToLatent'])}",
         "",
         "Category  Found/Expected",
     ]
@@ -111,6 +125,8 @@ def render(result):
         lines += ["", "Missed:"] + [f"  {m['id']} {m['category']} {m['title']}" for m in result["missed"]]
     if result["decoyHits"]:
         lines += ["", "Decoy hits:"] + [f"  {d['finding']} -> {d['decoy']} ({d['why']})" for d in result["decoyHits"]]
+    if result["downgradedToLatent"]:
+        lines += ["", "Downgraded to latent:"] + [f"  {d['finding']} -> {d['expected']}" for d in result["downgradedToLatent"]]
     if result["unexpected"]:
         lines += ["", "Unexpected:"] + [f"  {u['finding']} {u['category']} {u['file']}:{u['line']} {u['title']}" for u in result["unexpected"]]
     return "\n".join(lines)

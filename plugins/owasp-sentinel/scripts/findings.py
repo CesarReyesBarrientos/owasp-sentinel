@@ -55,7 +55,8 @@ LABELS = {
         "clean": "clean working tree", "unknown_rev": "not a git repository", "scope": "Scope",
         "plugin": "Plugin version", "modelcol": "Model/effort", "coveragecol": "Coverage / reason",
         "not_scanned": "not scanned", "verified": "{c} confirmed by at least 2 of 3 verifiers; {r} rejected",
-        "verification": "Verification",
+        "verification": "Verification", "latent_severity": "low (latent)", "latent": "Latent",
+        "latent_note": "present in shipped code but not exploitable today; fix as hardening.",
         "limits": "Static analysis only: no requests were sent to running systems. Areas listed as not reviewed may still contain issues.",
     },
     "es": {
@@ -70,12 +71,13 @@ LABELS = {
         "clean": "árbol de trabajo limpio", "unknown_rev": "no es un repositorio git", "scope": "Alcance",
         "plugin": "Versión del plugin", "modelcol": "Modelo/esfuerzo", "coveragecol": "Cobertura / motivo",
         "not_scanned": "no escaneada", "verified": "{c} confirmados por al menos 2 de 3 verificadores; {r} descartados",
-        "verification": "Verificación",
+        "verification": "Verificación", "latent_severity": "baja (latente)", "latent": "Latente",
+        "latent_note": "está en código que se publica, pero hoy no es explotable; corrígelo como endurecimiento.",
         "limits": "Solo análisis estático: no se enviaron peticiones a sistemas en ejecución. Las áreas marcadas como no revisadas pueden contener problemas.",
     },
 }
 LENSES = ("reachability", "defenses", "impact")
-VERDICTS = ("confirmed", "false_positive")
+VERDICTS = ("confirmed", "latent", "false_positive")
 CITATION = re.compile(r"\S+:\d+")
 PLUGIN_JSON = Path(__file__).resolve().parents[1] / ".claude-plugin" / "plugin.json"
 STATE_DIR = ".owasp-sentinel"
@@ -89,6 +91,7 @@ REQUIRED = ["id", "category", "title", "severity", "confidence", "location", "ev
 FINAL_ID = re.compile(r"^(A(?:0[1-9]|10))-(\d{3,})$")
 SARIF_LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
 SARIF_SCORE = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "3.0"}
+SARIF_LATENT_SCORE = "2.0"
 
 
 class FindingsError(Exception):
@@ -143,16 +146,20 @@ def validate_finding(f):
         raise FindingsError(f"finding {f['id']}: invalid confidence {f['confidence']}")
     if not isinstance(f["location"], dict) or not f["location"].get("file"):
         raise FindingsError(f"finding {f['id']}: location.file is required")
+    if "latent" in f and not isinstance(f["latent"], bool):
+        raise FindingsError(f"finding {f['id']}: latent must be true or false")
     for rel in f.get("related", []):
         if rel.get("relation") not in RELATIONS:
             raise FindingsError(f"finding {f['id']}: invalid relation {rel.get('relation')}")
 
 
 def tally(raw_findings, votes):
-    """Keep a raw finding only when 2 lensed verifiers confirm it with a file:line citation.
+    """Keep a raw finding only when 2 lensed verifiers support it with a file:line citation.
 
-    Returns {confirmed, rejected, needsVote}. Severity can only go down (median of confirming
-    votes); a non-unanimous decision lowers high confidence to medium.
+    Returns {confirmed, rejected, needsVote}. Two `confirmed` votes keep it as exploitable: severity
+    can only go down (median of confirming votes) and a non-unanimous decision lowers high
+    confidence to medium. Otherwise two `confirmed`/`latent` votes keep it as latent: low severity,
+    medium confidence.
     """
     by_id = {}
     for f in raw_findings:
@@ -176,11 +183,15 @@ def tally(raw_findings, votes):
     decided, needs, support = {}, [], {}
     for fid in by_id:
         ordered = [cast[fid][lens] for lens in LENSES if lens in cast[fid]]
-        yes = [v for v in ordered if v["verdict"] == "confirmed" and CITATION.search(v.get("evidence") or "")]
-        no = [v for v in ordered if v not in yes]
-        support[fid] = (ordered, yes, no)
+        cited = [v for v in ordered if CITATION.search(v.get("evidence") or "")]
+        yes = [v for v in cited if v["verdict"] == "confirmed"]
+        latent = [v for v in cited if v["verdict"] == "latent"]
+        no = [v for v in ordered if v not in yes and v not in latent]
+        support[fid] = (ordered, yes, latent, no)
         if len(yes) >= 2:
             decided[fid] = "confirmed"
+        elif len(yes) + len(latent) >= 2:
+            decided[fid] = "latent"
         elif len(no) >= 2:
             decided[fid] = "rejected"
         else:
@@ -188,17 +199,19 @@ def tally(raw_findings, votes):
 
     rejected, duplicates = [], {}
     for fid, decision in decided.items():
-        ordered, yes, no = support[fid]
+        ordered, yes, latent, no = support[fid]
         if decision == "rejected":
             reasons = []
             for v in no:
                 if v["verdict"] == "confirmed":
                     reasons.append(f"{v['lens']}: confirmation without a file:line citation")
+                elif v["verdict"] == "latent":
+                    reasons.append(f"{v['lens']}: latent vote without a file:line citation")
                 else:
                     reasons.append(f"{v['lens']}: {v.get('reason', '')}".strip())
             rejected.append({"id": fid, "reason": "; ".join(reasons)})
             continue
-        targets = [v["duplicateOf"] for v in yes if v.get("duplicateOf") and v["duplicateOf"] != fid]
+        targets = [v["duplicateOf"] for v in yes + latent if v.get("duplicateOf") and v["duplicateOf"] != fid]
         for target in set(targets):
             if targets.count(target) >= 2:
                 duplicates[fid] = target
@@ -208,13 +221,11 @@ def tally(raw_findings, votes):
     dropped = {r["id"] for r in rejected} | {n["id"] for n in needs}
     confirmed = []
     for fid, f in by_id.items():
-        if decided.get(fid) != "confirmed" or fid in duplicates:
+        if decided.get(fid) not in ("confirmed", "latent") or fid in duplicates:
             continue
-        ordered, yes, no = support[fid]
-        ranks = sorted(SEVERITIES.index(v.get("severity") or f["severity"]) for v in yes)
-        median = ranks[len(ranks) // 2]
+        ordered, yes, latent, no = support[fid]
         links, seen = [], set()
-        for rel in list(f.get("related", [])) + [r for v in yes for r in v.get("related", [])]:
+        for rel in list(f.get("related", [])) + [r for v in yes + latent for r in v.get("related", [])]:
             if rel.get("relation") not in RELATIONS:
                 raise FindingsError(f"finding {fid}: invalid relation {rel.get('relation')}")
             key = (rel["id"], rel["relation"])
@@ -223,11 +234,19 @@ def tally(raw_findings, votes):
             seen.add(key)
             links.append({"id": rel["id"], "relation": rel["relation"]})
         kept = dict(f)
-        kept["severity"] = SEVERITIES[max(SEVERITIES.index(f["severity"]), median)]
-        if no and kept["confidence"] == "high":
-            kept["confidence"] = "medium"
+        kept.pop("latent", None)
+        if decided[fid] == "latent":
+            kept["severity"], kept["confidence"], kept["latent"] = "low", "medium", True
+        else:
+            ranks = sorted(SEVERITIES.index(v.get("severity") or f["severity"]) for v in yes)
+            median = ranks[len(ranks) // 2]
+            kept["severity"] = SEVERITIES[max(SEVERITIES.index(f["severity"]), median)]
+            if (latent or no) and kept["confidence"] == "high":
+                kept["confidence"] = "medium"
         kept["related"] = links
-        kept["verification"] = {"confirmed": len(yes), "votes": len(ordered), "lenses": [v["lens"] for v in ordered]}
+        kept["verification"] = {
+            "confirmed": len(yes), "latent": len(latent), "votes": len(ordered), "lenses": [v["lens"] for v in ordered],
+        }
         confirmed.append(kept)
     return {"confirmed": confirmed, "rejected": rejected, "needsVote": needs}
 
@@ -390,6 +409,10 @@ def _loc(f):
     return f"{loc['file']}{line}"
 
 
+def _severity(f, t):
+    return t["latent_severity"] if f.get("latent") else f["severity"]
+
+
 def _cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
@@ -475,17 +498,21 @@ def render_markdown(store, not_applicable=(), include_closed=False, lang="en", s
             "| --- | --- | --- | --- | --- | --- |",
         ]
         for f in items:
-            out.append(f"| {f['id']} | {f['severity']} | {f['confidence']} | {f['status']} | {_cell(f['title'])} | `{_cell(_loc(f))}` |")
+            out.append(f"| {f['id']} | {_severity(f, t)} | {f['confidence']} | {f['status']} | {_cell(f['title'])} | `{_cell(_loc(f))}` |")
         out.append("")
         for f in items:
             out += [f"### {f['id']} {f['title']}", ""]
-            meta = f"**{t['severity']}:** {f['severity']} · **{t['confidence']}:** {f['confidence']} · **{t['status']}:** {f['status']}"
+            meta = f"**{t['severity']}:** {_severity(f, t)} · **{t['confidence']}:** {f['confidence']} · **{t['status']}:** {f['status']}"
             if f.get("cwe"):
                 meta += f" · **CWE:** {', '.join(f['cwe'])}"
             if f.get("verification"):
-                meta += f" · **{t['verification']}:** {f['verification']['confirmed']}/{f['verification']['votes']}"
+                v = f["verification"]
+                meta += f" · **{t['verification']}:** {v['confirmed'] + v.get('latent', 0)}/{v['votes']}"
             symbol = f" ({f['location']['symbol']})" if f["location"].get("symbol") else ""
-            out += [meta, "", f"**{t['location']}:** `{_loc(f)}`{symbol}", ""]
+            out += [meta, ""]
+            if f.get("latent"):
+                out += [f"**{t['latent']}:** {t['latent_note']}", ""]
+            out += [f"**{t['location']}:** `{_loc(f)}`{symbol}", ""]
             out += [f"**{t['evidence']}:**", "", f["evidence"], "", f"**{t['exploit']}:**", "", f["exploit"], "", f"**{t['fix']}:**", "", f["fix"], ""]
             if f.get("related"):
                 links = ", ".join(f"{r['id']} ({r['relation']})" for r in f["related"])
@@ -518,16 +545,17 @@ def render_sarif(store):
         location = {"physicalLocation": {"artifactLocation": {"uri": f["location"]["file"].replace("\\", "/")}}}
         if region:
             location["physicalLocation"]["region"] = region
+        latent = bool(f.get("latent"))
         results.append({
             "ruleId": f["category"],
-            "level": SARIF_LEVEL[f["severity"]],
+            "level": "note" if latent else SARIF_LEVEL[f["severity"]],
             "message": {"text": f"{f['id']}: {f['title']}. Fix: {f['fix']}"},
             "locations": [location],
             "partialFingerprints": {"owaspSentinelId": f["id"]},
             "properties": {
-                "security-severity": SARIF_SCORE[f["severity"]],
+                "security-severity": SARIF_LATENT_SCORE if latent else SARIF_SCORE[f["severity"]],
                 "confidence": f["confidence"],
-                "tags": ["security", f"owasp-{f['category']}"] + list(f.get("cwe", [])),
+                "tags": ["security", f"owasp-{f['category']}"] + list(f.get("cwe", [])) + (["latent"] if latent else []),
             },
         })
     return {

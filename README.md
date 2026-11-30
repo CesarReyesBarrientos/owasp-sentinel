@@ -55,7 +55,7 @@ Each agent runs with the model and effort its task needs. The most capable model
 
 ### Verification by vote
 
-A finding is kept only if two independent verifiers confirm it, each attacking it from a different angle: **reachability** (can attacker input get there?), **defenses** (is there a control that stops it?) and **impact** (what does the attacker gain?). Every confirmation must cite a `file:line`, and the default vote is "false positive". The third lens runs only when the first two disagree. The vote is counted by a script, not by a model. Severity can only go down from what the scanner reported, and a split vote lowers high confidence to medium.
+A finding is kept only if two independent verifiers confirm it, each attacking it from a different angle: **reachability** (can attacker input get there?), **defenses** (is there a control that stops it?) and **impact** (what does the attacker gain?). Every confirmation must cite a `file:line`, and the default vote is "false positive". The third lens runs only when the first two disagree. The vote is counted by a script, not by a model. Severity can only go down from what the scanner reported, and a split vote lowers high confidence to medium. Weak code that ships but is not exploitable today (for example a vulnerable dependency that is never imported) is not discarded: verifiers vote it **latent**, and it is kept as low severity, marked "latent", to fix as hardening.
 
 ### Coverage you can trust
 

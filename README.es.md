@@ -55,7 +55,7 @@ Cada agente usa el modelo y el esfuerzo que su tarea necesita; el modelo más po
 
 ### Verificación por votación
 
-Un hallazgo solo se conserva si lo confirman dos verificadores independientes, cada uno con un enfoque distinto: **alcance** (¿llega ahí una entrada del atacante?), **defensas** (¿hay un control que lo detenga?) e **impacto** (¿qué gana el atacante?). Cada confirmación debe citar un `archivo:línea`, y el voto por defecto es "falso positivo". El tercer enfoque solo se ejecuta si los dos primeros no coinciden. El voto lo cuenta un script, no un modelo. La severidad solo puede bajar respecto a la que reportó el escáner, y un voto dividido baja la confianza de alta a media.
+Un hallazgo solo se conserva si lo confirman dos verificadores independientes, cada uno con un enfoque distinto: **alcance** (¿llega ahí una entrada del atacante?), **defensas** (¿hay un control que lo detenga?) e **impacto** (¿qué gana el atacante?). Cada confirmación debe citar un `archivo:línea`, y el voto por defecto es "falso positivo". El tercer enfoque solo se ejecuta si los dos primeros no coinciden. El voto lo cuenta un script, no un modelo. La severidad solo puede bajar respecto a la que reportó el escáner, y un voto dividido baja la confianza de alta a media. El código débil que se publica pero hoy no es explotable (por ejemplo, una dependencia vulnerable que nunca se importa) no se descarta: los verificadores lo votan **latente** y se conserva con severidad baja, marcado como "latente", para corregirlo como endurecimiento.
 
 ### Cobertura verificable
 

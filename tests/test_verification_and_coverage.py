@@ -16,7 +16,7 @@ from test_findings import NOW, raw  # noqa: E402
 
 def vote(fid, lens, verdict="confirmed", severity=None, evidence="src/a.js:10", **extra):
     v = {"id": fid, "lens": lens, "verdict": verdict, "reason": f"{lens} says {verdict}"}
-    if verdict == "confirmed":
+    if verdict in ("confirmed", "latent"):
         v["evidence"] = evidence
     if severity:
         v["severity"] = severity
@@ -28,7 +28,9 @@ class TallyTests(unittest.TestCase):
     def test_two_confirmations_keep_the_finding(self):
         out = fx.tally([raw("A05-P001")], [vote("A05-P001", "reachability"), vote("A05-P001", "defenses")])
         self.assertEqual([f["id"] for f in out["confirmed"]], ["A05-P001"])
-        self.assertEqual(out["confirmed"][0]["verification"], {"confirmed": 2, "votes": 2, "lenses": ["reachability", "defenses"]})
+        self.assertEqual(out["confirmed"][0]["verification"],
+                         {"confirmed": 2, "latent": 0, "votes": 2, "lenses": ["reachability", "defenses"]})
+        self.assertNotIn("latent", out["confirmed"][0])
         self.assertEqual(out["rejected"], [])
         self.assertEqual(out["needsVote"], [])
 
@@ -94,11 +96,93 @@ class TallyTests(unittest.TestCase):
         a10 = next(f for f in out["confirmed"] if f["id"] == "A10-P001")
         self.assertEqual(a10["related"], [{"id": "A05-P001", "relation": "same-location"}])
 
+    def test_two_latent_votes_keep_the_finding_as_low_latent(self):
+        out = fx.tally([raw("A03-P001", category="A03", severity="high")],
+                       [vote("A03-P001", "reachability", "latent"), vote("A03-P001", "defenses", "latent")])
+        kept = out["confirmed"][0]
+        self.assertEqual((kept["severity"], kept["latent"], kept["confidence"]), ("low", True, "medium"))
+        self.assertEqual(kept["verification"], {"confirmed": 0, "latent": 2, "votes": 2, "lenses": ["reachability", "defenses"]})
+        self.assertEqual((out["rejected"], out["needsVote"]), ([], []))
+
+    def test_one_confirmed_and_one_latent_keep_it_latent_low(self):
+        out = fx.tally([raw("A05-P001", severity="critical")],
+                       [vote("A05-P001", "reachability", severity="critical"), vote("A05-P001", "defenses", "latent")])
+        kept = out["confirmed"][0]
+        self.assertEqual((kept["severity"], kept["latent"]), ("low", True))
+        self.assertEqual(kept["verification"]["confirmed"], 1)
+        self.assertEqual(kept["verification"]["latent"], 1)
+
+    def test_two_confirmed_and_one_latent_stay_confirmed(self):
+        out = fx.tally([raw("A05-P001", severity="high")], [
+            vote("A05-P001", "reachability"), vote("A05-P001", "defenses", "latent"), vote("A05-P001", "impact"),
+        ])
+        kept = out["confirmed"][0]
+        self.assertEqual(kept["severity"], "high")
+        self.assertNotIn("latent", kept)
+        self.assertEqual(kept["confidence"], "medium")
+        self.assertEqual(kept["verification"], {"confirmed": 2, "latent": 1, "votes": 3,
+                                                "lenses": ["reachability", "defenses", "impact"]})
+
+    def test_latent_without_file_line_counts_as_refutation(self):
+        out = fx.tally([raw("A05-P001")], [
+            vote("A05-P001", "reachability", "latent", evidence="imported somewhere"),
+            vote("A05-P001", "defenses", "false_positive"),
+        ])
+        self.assertEqual(out["confirmed"], [])
+        self.assertEqual(out["rejected"][0]["id"], "A05-P001")
+        self.assertIn("reachability: latent vote without a file:line citation", out["rejected"][0]["reason"])
+
+    def test_one_latent_and_one_refutation_ask_for_the_third_lens(self):
+        out = fx.tally([raw("A05-P001")], [vote("A05-P001", "reachability", "latent"), vote("A05-P001", "defenses", "false_positive")])
+        self.assertEqual(out["needsVote"], [{"id": "A05-P001", "missingLenses": ["impact"]}])
+        self.assertEqual((out["confirmed"], out["rejected"]), ([], []))
+
+    def test_one_latent_and_two_refutations_reject(self):
+        out = fx.tally([raw("A05-P001")], [
+            vote("A05-P001", "reachability", "latent"), vote("A05-P001", "defenses", "false_positive"),
+            vote("A05-P001", "impact", "false_positive"),
+        ])
+        self.assertEqual(out["confirmed"], [])
+        self.assertEqual([r["id"] for r in out["rejected"]], ["A05-P001"])
+
+    def test_duplicate_counts_latent_votes(self):
+        findings = [raw("A05-P001"), raw("A05-P002")]
+        votes = [
+            vote("A05-P001", "reachability"), vote("A05-P001", "defenses"),
+            vote("A05-P002", "reachability", "latent", duplicateOf="A05-P001"),
+            vote("A05-P002", "defenses", duplicateOf="A05-P001"),
+        ]
+        out = fx.tally(findings, votes)
+        self.assertEqual([f["id"] for f in out["confirmed"]], ["A05-P001"])
+        self.assertEqual(out["rejected"], [{"id": "A05-P002", "reason": "duplicate of A05-P001"}])
+
+    def test_latent_links_are_kept(self):
+        findings = [raw("A05-P001"), raw("A05-P002")]
+        votes = [
+            vote("A05-P001", "reachability"), vote("A05-P001", "defenses"),
+            vote("A05-P002", "reachability", "latent", related=[{"id": "A05-P001", "relation": "same-location"}]),
+            vote("A05-P002", "defenses", "latent"),
+        ]
+        latent = next(f for f in fx.tally(findings, votes)["confirmed"] if f["id"] == "A05-P002")
+        self.assertEqual(latent["related"], [{"id": "A05-P001", "relation": "same-location"}])
+
+    def test_latent_finding_survives_merge(self):
+        out = fx.tally([raw("A05-P001")], [vote("A05-P001", "reachability", "latent"), vote("A05-P001", "defenses", "latent")])
+        store = fx.load_store("missing.json")
+        fx.merge(store, out["confirmed"], now=NOW)
+        self.assertTrue(store["findings"][0]["latent"])
+        self.assertEqual(store["findings"][0]["severity"], "low")
+
+    def test_merge_rejects_non_boolean_latent(self):
+        with self.assertRaises(fx.FindingsError):
+            fx.merge(fx.load_store("missing.json"), [raw("A05-P001", latent="yes")], now=NOW)
+
     def test_invalid_votes_are_errors(self):
         cases = [
             [vote("A05-P404", "reachability")],
             [vote("A05-P001", "vibes")],
             [vote("A05-P001", "reachability", "maybe")],
+            [vote("A05-P001", "reachability", "Latent")],
             [vote("A05-P001", "reachability"), vote("A05-P001", "reachability")],
         ]
         for votes in cases:

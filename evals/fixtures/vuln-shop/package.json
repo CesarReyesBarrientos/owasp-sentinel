@@ -14,6 +14,7 @@
     "lodash": "4.17.15",
     "node-serialize": "0.0.4",
     "cors": "*",
+    "cookie-parser": "^1.4.6",
     "mysql2": "^2.3.0",
     "node-fetch": "^2.6.1"
   }
