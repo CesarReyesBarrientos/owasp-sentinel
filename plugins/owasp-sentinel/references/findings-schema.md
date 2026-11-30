@@ -7,6 +7,8 @@ All state lives in `.owasp-sentinel/` at the root of the audited repository:
 | `state.json` | orchestrator | Scan metadata, category status, overrides, fix history. |
 | `recon.md` | orchestrator (from `recon-mapper`) | Stack, entry points, trust boundaries, applicability per category. |
 | `raw/<category>.json` | orchestrator (from each scanner) | Unverified findings of one category. |
+| `votes/<batch>-<lens>.json` | orchestrator (from each `finding-verifier` vote) | One lens's votes for one batch. |
+| `verified.json` | `findings.py tally` | Findings that won 2 of 3 lensed votes, and the rejected ones. |
 | `findings.json` | orchestrator | Verified findings; the single source of truth. |
 | `plan.json` | orchestrator (from `impact-planner`) | Current fix plan and progress per group. |
 | `report.md` / `report.sarif` | `scripts/findings.py report` | Human report grouped by category / SARIF 2.1.0 for code-scanning tools. |
@@ -18,11 +20,12 @@ Subagents return text/JSON to the orchestrator; only the orchestrator writes the
 ```json
 {
   "language": "es",
-  "scope": "full",
+  "revision": { "commit": "4d818e0...", "branch": "main", "dirty": false, "trackedStateFiles": [], "scope": "full", "pluginVersion": "0.2.0", "at": "2026-11-30T10:00:00Z" },
   "startedAt": "2026-11-30T10:00:00Z",
   "size": "medium",
   "categories": {
-    "A01": { "status": "scanned", "model": "opus", "effort": "high", "findings": 4 },
+    "A01": { "status": "scanned", "model": "opus", "effort": "high", "findings": 4, "coverage": "All 42 routes reviewed; websocket handlers not reviewed." },
+    "A03": { "status": "failed", "reason": "Scanner returned invalid JSON twice." },
     "A07": { "status": "not-applicable", "reason": "No authentication in this library." }
   },
   "overrides": { "A05": { "model": "opus", "effort": "high" } },
@@ -30,7 +33,21 @@ Subagents return text/JSON to the orchestrator; only the orchestrator writes the
 }
 ```
 
-`categories.<id>.status`: `pending` | `scanned` | `failed` | `not-applicable` | `skipped`.
+`categories.<id>.status`: `pending` | `scanned` | `failed` | `not-applicable` | `skipped`. `revision` is written by `findings.py stamp`; `coverage` is the scanner's own statement of what it reviewed and what it could not. Both appear in the report's "Scope and coverage" section.
+
+## Verification votes
+
+Each `finding-verifier` vote: `{ "id", "lens": "reachability|defenses|impact", "verdict": "confirmed|false_positive", "evidence": "path:line ...", "severity"?, "reason", "duplicateOf"?, "related"? }`.
+
+`findings.py tally` rules:
+
+- Kept when 2 lenses vote `confirmed` with a `path:line` in `evidence`; a confirmation without a citation counts as `false_positive`.
+- Rejected when 2 lenses vote `false_positive`.
+- A 1–1 split asks for the third lens (`needsVote`); `verified.json` is written only when every finding is decided.
+- Severity = median of the confirming votes, and never higher than the scanner's severity.
+- Any dissenting vote lowers `high` confidence to `medium`.
+- Two confirming votes with the same `duplicateOf` reject the finding as a duplicate.
+- Kept findings carry `verification: { "confirmed": 2, "votes": 3, "lenses": [...] }`.
 
 ## `findings.json`
 

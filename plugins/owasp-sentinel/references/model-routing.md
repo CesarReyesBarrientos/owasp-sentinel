@@ -19,8 +19,10 @@ The principle: pay for reasoning only where the task needs it. Pattern matching 
 | A08 Software or Data Integrity Failures | `category-scanner` | sonnet | medium | Deserialization, unsigned artifacts, pipeline trust. |
 | A09 Security Logging & Alerting Failures | `category-scanner` | sonnet | low | Presence/absence of logging on security events; low ambiguity. |
 | A10 Mishandling of Exceptional Conditions | `category-scanner` | sonnet | medium | Fail-open paths, swallowed errors, leaked stack traces. |
-| Verify findings (default) | `finding-verifier` | sonnet | medium | Tries to refute each finding against the code. |
-| Verify `critical` findings | `finding-verifier` | opus | high | A wrong critical costs the most trust. |
+| Verify vote, per lens (default) | `finding-verifier` | sonnet | medium | Two lenses (reachability, defenses) per batch; a third (impact) only for split votes. |
+| Verify vote, batch with a `critical` | `finding-verifier` | opus | high | A wrong critical costs the most trust. |
+
+Verification cost: 2 verifier runs per batch, plus 1 more only for the findings whose first two votes disagree. The 2-of-3 decision, the severity (it can only go down) and the confidence are computed by `findings.py tally`, not by a model.
 
 ## Fix phase
 

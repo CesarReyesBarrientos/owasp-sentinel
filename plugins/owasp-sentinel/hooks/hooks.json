@@ -1,0 +1,17 @@
+{
+  "description": "Restricts Bash for owasp-sentinel subagents: read-only allowlist for recon-mapper and category-scanner; no delivery, installs or forced deletes for fix-writer. The main session and other agents are not affected.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "P=\"${CLAUDE_PLUGIN_ROOT}/hooks/bash_guard.py\"; if python3 -c '' </dev/null >/dev/null 2>&1; then exec python3 \"$P\"; else exec python \"$P\"; fi",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

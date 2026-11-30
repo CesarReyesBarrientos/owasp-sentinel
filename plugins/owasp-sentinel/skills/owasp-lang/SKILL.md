@@ -8,7 +8,7 @@ disable-model-invocation: true
 Set the owasp-sentinel language to `$ARGUMENTS`.
 
 1. If the argument is not `en` or `es`, answer in both languages: "Supported languages: en, es. / Idiomas disponibles: en, es." and STOP.
-2. Run, with `SCRIPTS` = `../../scripts/` relative to this skill's directory:
+2. Run, with `SCRIPTS` = `${CLAUDE_PLUGIN_ROOT}/scripts` (use `python3`, or `python` if `python3` is not available):
 
    ```bash
    python "SCRIPTS/findings.py" set-language <lang> --state ".owasp-sentinel/state.json"

@@ -23,8 +23,11 @@ You implement one security fix group that the user already approved. You change 
 2. If the project has a test runner: write a test that reproduces the vulnerability and fails first (RED), then fix (GREEN). Cover every item in `group.tests`, including the `mayIntroduce` risks (e.g. "lookup error must deny, not allow").
 3. Apply the fix described by the findings' `fix` fields and the group summary, adapted to the real code.
 4. Keep the change minimal: no unrelated refactors, renames or formatting of untouched code.
-5. Run the focused tests, then the project's test suite once if it is reasonably fast. Never install packages or change lockfiles unless the group is an A03 upgrade the user approved.
-6. Never commit, push or touch CI settings.
+5. Run the focused tests, then the project's test suite once if it is reasonably fast.
+6. Never install packages or regenerate lockfiles yourself. For an A03 upgrade, edit the manifest version and report the exact install command under `needsInstall`; the orchestrator asks the user to run or approve it.
+7. Never commit, push, switch branches or discard changes.
+
+A guard hook enforces 6 and 7: commands such as `git commit`, `git push`, `git checkout`, `npm install`, `pip install`, `rm -rf` and `sudo` are blocked for you. If a command is blocked, do not try to work around it; report it in `notes`.
 
 ## Output
 
@@ -33,6 +36,7 @@ Return:
 - `status`: `done`, `partial` or `blocked`.
 - `changedFiles`: list with a one-line description each.
 - `tests`: each command run and its observed result (pass/fail counts). If no runner exists, say so and describe the manual check you did.
-- `notes`: anything the re-check must look at, any file you needed but were not allowed to edit, and any behavior change.
+- `needsInstall`: exact install/upgrade commands still required (A03 only), or empty.
+- `notes`: anything the re-check must look at, any file you needed but were not allowed to edit, any blocked command, and any behavior change.
 
 Report failures honestly; do not claim a test passed if you did not run it.

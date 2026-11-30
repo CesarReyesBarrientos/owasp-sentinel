@@ -113,6 +113,18 @@ class SkillTests(unittest.TestCase):
                 self.assertEqual(meta.get("disable-model-invocation"), "true")
                 self.assertTrue("language.md" in text or "en|es" in text)
 
+    def test_skills_resolve_paths_from_plugin_root(self):
+        for name, (_, text) in self.skills.items():
+            with self.subTest(skill=name):
+                self.assertIn("${CLAUDE_PLUGIN_ROOT}", text)
+                self.assertNotIn("../../", text)
+
+    def test_scan_counts_votes_with_the_script(self):
+        text = self.skills["owasp-scan"][1]
+        for needle in ("findings.py\" tally", "findings.py\" stamp", "lens: reachability", "lens: defenses", "lens: impact", "coverage"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, text)
+
     def test_referenced_files_exist(self):
         for name, (_, text) in self.skills.items():
             for ref in re.findall(r"REFS/([\w\-/<>]+\.md)", text):

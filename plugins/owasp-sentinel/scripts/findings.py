@@ -2,14 +2,18 @@
 """Deterministic state management for owasp-sentinel findings (stdlib only).
 
 Subcommands:
-  merge   Add verified findings, assigning final ids and remapping provisional links.
-  update  Apply a recheck result after a fix group.
-  accept  Mark a finding as accepted risk.
-  report  Render report.md (grouped by category), optional SARIF, and print a summary.
+  tally         Count lensed verifier votes (2 of 3) and decide which raw findings survive.
+  merge         Add verified findings, assigning final ids and remapping provisional links.
+  update        Apply a recheck result after a fix group.
+  accept        Mark a finding as accepted risk.
+  stamp         Record the audited revision (commit, branch, dirty tree, scope) in state.json.
+  report        Render report.md (grouped by category), optional SARIF, and print a summary.
+  set-language  Save the conversation/report language.
 """
 import argparse
 import json
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,6 +51,12 @@ LABELS = {
         "confidence": "Confidence", "status": "Status", "location": "Location", "evidence": "Evidence",
         "exploit": "Exploit scenario", "fix": "How to fix", "related": "Related", "history": "History",
         "rejected": "Rejected by verification", "reason": "Reason", "titlecol": "Title",
+        "coverage": "Scope and coverage", "revision": "Revision", "dirty": "uncommitted changes included",
+        "clean": "clean working tree", "unknown_rev": "not a git repository", "scope": "Scope",
+        "plugin": "Plugin version", "modelcol": "Model/effort", "coveragecol": "Coverage / reason",
+        "not_scanned": "not scanned", "verified": "{c} confirmed by at least 2 of 3 verifiers; {r} rejected",
+        "verification": "Verification",
+        "limits": "Static analysis only: no requests were sent to running systems. Areas listed as not reviewed may still contain issues.",
     },
     "es": {
         "title": "Reporte OWASP Top 10:2025", "generated": "Generado", "summary": "Resumen",
@@ -56,8 +66,19 @@ LABELS = {
         "exploit": "Escenario de explotación", "fix": "Cómo corregirlo", "related": "Relacionados",
         "history": "Historial", "rejected": "Descartados en la verificación", "reason": "Motivo",
         "titlecol": "Título",
+        "coverage": "Alcance y cobertura", "revision": "Revisión", "dirty": "incluye cambios sin commit",
+        "clean": "árbol de trabajo limpio", "unknown_rev": "no es un repositorio git", "scope": "Alcance",
+        "plugin": "Versión del plugin", "modelcol": "Modelo/esfuerzo", "coveragecol": "Cobertura / motivo",
+        "not_scanned": "no escaneada", "verified": "{c} confirmados por al menos 2 de 3 verificadores; {r} descartados",
+        "verification": "Verificación",
+        "limits": "Solo análisis estático: no se enviaron peticiones a sistemas en ejecución. Las áreas marcadas como no revisadas pueden contener problemas.",
     },
 }
+LENSES = ("reachability", "defenses", "impact")
+VERDICTS = ("confirmed", "false_positive")
+CITATION = re.compile(r"\S+:\d+")
+PLUGIN_JSON = Path(__file__).resolve().parents[1] / ".claude-plugin" / "plugin.json"
+STATE_DIR = ".owasp-sentinel"
 SEVERITIES = ["critical", "high", "medium", "low"]
 CONFIDENCES = ["high", "medium", "low"]
 STATUSES = ["open", "introduced", "fixed", "resolved-by", "accepted-risk"]
@@ -88,10 +109,26 @@ def load_store(path):
     return store
 
 
+def ensure_ignored(path):
+    """Make the .owasp-sentinel folder ignore itself so audit files are never committed."""
+    for parent in Path(path).resolve().parents:
+        if parent.name == STATE_DIR:
+            ignore = parent / ".gitignore"
+            if not ignore.exists():
+                parent.mkdir(parents=True, exist_ok=True)
+                ignore.write_text("*\n", encoding="utf-8")
+            return
+
+
+def write_text(path, text):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    ensure_ignored(path)
+    Path(path).write_text(text, encoding="utf-8")
+
+
 def save_store(path, store, now):
     store["generatedAt"] = now
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(store, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text(path, json.dumps(store, indent=2, ensure_ascii=False) + "\n")
 
 
 def validate_finding(f):
@@ -109,6 +146,118 @@ def validate_finding(f):
     for rel in f.get("related", []):
         if rel.get("relation") not in RELATIONS:
             raise FindingsError(f"finding {f['id']}: invalid relation {rel.get('relation')}")
+
+
+def tally(raw_findings, votes):
+    """Keep a raw finding only when 2 lensed verifiers confirm it with a file:line citation.
+
+    Returns {confirmed, rejected, needsVote}. Severity can only go down (median of confirming
+    votes); a non-unanimous decision lowers high confidence to medium.
+    """
+    by_id = {}
+    for f in raw_findings:
+        validate_finding(f)
+        by_id[f["id"]] = f
+    cast = {fid: {} for fid in by_id}
+    for v in votes:
+        fid, lens, verdict = v.get("id"), v.get("lens"), v.get("verdict")
+        if fid not in by_id:
+            raise FindingsError(f"vote references unknown finding {fid}")
+        if lens not in LENSES:
+            raise FindingsError(f"finding {fid}: unknown lens {lens}")
+        if verdict not in VERDICTS:
+            raise FindingsError(f"finding {fid}: invalid verdict {verdict}")
+        if v.get("severity") and v["severity"] not in SEVERITIES:
+            raise FindingsError(f"finding {fid}: invalid severity {v['severity']} in {lens} vote")
+        if lens in cast[fid]:
+            raise FindingsError(f"finding {fid}: two votes from lens {lens}")
+        cast[fid][lens] = v
+
+    decided, needs, support = {}, [], {}
+    for fid in by_id:
+        ordered = [cast[fid][lens] for lens in LENSES if lens in cast[fid]]
+        yes = [v for v in ordered if v["verdict"] == "confirmed" and CITATION.search(v.get("evidence") or "")]
+        no = [v for v in ordered if v not in yes]
+        support[fid] = (ordered, yes, no)
+        if len(yes) >= 2:
+            decided[fid] = "confirmed"
+        elif len(no) >= 2:
+            decided[fid] = "rejected"
+        else:
+            needs.append({"id": fid, "missingLenses": [lens for lens in LENSES if lens not in cast[fid]]})
+
+    rejected, duplicates = [], {}
+    for fid, decision in decided.items():
+        ordered, yes, no = support[fid]
+        if decision == "rejected":
+            reasons = []
+            for v in no:
+                if v["verdict"] == "confirmed":
+                    reasons.append(f"{v['lens']}: confirmation without a file:line citation")
+                else:
+                    reasons.append(f"{v['lens']}: {v.get('reason', '')}".strip())
+            rejected.append({"id": fid, "reason": "; ".join(reasons)})
+            continue
+        targets = [v["duplicateOf"] for v in yes if v.get("duplicateOf") and v["duplicateOf"] != fid]
+        for target in set(targets):
+            if targets.count(target) >= 2:
+                duplicates[fid] = target
+                rejected.append({"id": fid, "reason": f"duplicate of {target}"})
+                break
+
+    dropped = {r["id"] for r in rejected} | {n["id"] for n in needs}
+    confirmed = []
+    for fid, f in by_id.items():
+        if decided.get(fid) != "confirmed" or fid in duplicates:
+            continue
+        ordered, yes, no = support[fid]
+        ranks = sorted(SEVERITIES.index(v.get("severity") or f["severity"]) for v in yes)
+        median = ranks[len(ranks) // 2]
+        links, seen = [], set()
+        for rel in list(f.get("related", [])) + [r for v in yes for r in v.get("related", [])]:
+            if rel.get("relation") not in RELATIONS:
+                raise FindingsError(f"finding {fid}: invalid relation {rel.get('relation')}")
+            key = (rel["id"], rel["relation"])
+            if rel["id"] in dropped or rel["id"] == fid or key in seen:
+                continue
+            seen.add(key)
+            links.append({"id": rel["id"], "relation": rel["relation"]})
+        kept = dict(f)
+        kept["severity"] = SEVERITIES[max(SEVERITIES.index(f["severity"]), median)]
+        if no and kept["confidence"] == "high":
+            kept["confidence"] = "medium"
+        kept["related"] = links
+        kept["verification"] = {"confirmed": len(yes), "votes": len(ordered), "lenses": [v["lens"] for v in ordered]}
+        confirmed.append(kept)
+    return {"confirmed": confirmed, "rejected": rejected, "needsVote": needs}
+
+
+def stamp(state, repo, scope, now=None):
+    """Return a copy of state with the audited revision recorded."""
+    def git(*args):
+        try:
+            r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    commit = git("rev-parse", "HEAD")
+    status = git("status", "--porcelain") if commit else None
+    try:
+        version = json.loads(PLUGIN_JSON.read_text(encoding="utf-8")).get("version")
+    except (OSError, json.JSONDecodeError):
+        version = None
+    new = dict(state)
+    new["revision"] = {
+        "commit": commit,
+        "branch": git("rev-parse", "--abbrev-ref", "HEAD") if commit else None,
+        "dirty": bool(status) if commit else None,
+        "trackedStateFiles": (git("ls-files", "--", STATE_DIR) or "").splitlines() if commit else [],
+        "scope": scope,
+        "pluginVersion": version,
+        "at": now_iso(now),
+    }
+    return new
 
 
 def next_seq(store):
@@ -265,7 +414,35 @@ def summary_rows(store, not_applicable=()):
     return rows
 
 
-def render_markdown(store, not_applicable=(), include_closed=False, lang="en"):
+def render_coverage(store, state, lang="en"):
+    """Scope, audited revision, per-category coverage and verification stats."""
+    t = LABELS[lang]
+    out = [f"## {t['coverage']}", ""]
+    rev = state.get("revision")
+    if rev:
+        if rev.get("commit"):
+            tree = t["dirty"] if rev.get("dirty") else t["clean"]
+            out.append(f"**{t['revision']}:** `{rev['commit'][:7]}` ({rev.get('branch') or '?'}) · {tree}")
+        else:
+            out.append(f"**{t['revision']}:** {t['unknown_rev']}")
+        out += ["", f"**{t['scope']}:** {rev.get('scope') or '—'} · **{t['plugin']}:** {rev.get('pluginVersion') or '—'}", ""]
+    out += [f"| {t['category']} | {t['status']} | {t['modelcol']} | {t['coveragecol']} |", "| --- | --- | --- | --- |"]
+    categories = state.get("categories", {})
+    for cat in CATEGORIES:
+        c = categories.get(cat)
+        label = category_label(cat, lang)
+        if not c:
+            out.append(f"| {label} | {t['not_scanned']} | — | — |")
+            continue
+        model = f"{c['model']}/{c.get('effort', '?')}" if c.get("model") else "—"
+        note = _cell(c.get("coverage") or c.get("reason") or "—")
+        out.append(f"| {label} | {c.get('status', '?')} | {model} | {note} |")
+    voted = sum(1 for f in store["findings"] if f.get("verification"))
+    out += ["", t["verified"].format(c=voted, r=len(store.get("rejected", []))), "", f"_{t['limits']}_", ""]
+    return out
+
+
+def render_markdown(store, not_applicable=(), include_closed=False, lang="en", state=None):
     t = LABELS[lang]
     rows = summary_rows(store, not_applicable)
     out = [f"# {t['title']}", ""]
@@ -283,6 +460,8 @@ def render_markdown(store, not_applicable=(), include_closed=False, lang="en"):
         else:
             out.append(f"| {label} | {r['critical']} | {r['high']} | {r['medium']} | {r['low']} | {r['active']} | {r['closed']} |")
     out.append("")
+    if state and (state.get("revision") or state.get("categories")):
+        out += render_coverage(store, state, lang)
     for cat in CATEGORIES:
         items = [f for f in store["findings"] if f["category"] == cat]
         if not include_closed:
@@ -303,6 +482,8 @@ def render_markdown(store, not_applicable=(), include_closed=False, lang="en"):
             meta = f"**{t['severity']}:** {f['severity']} · **{t['confidence']}:** {f['confidence']} · **{t['status']}:** {f['status']}"
             if f.get("cwe"):
                 meta += f" · **CWE:** {', '.join(f['cwe'])}"
+            if f.get("verification"):
+                meta += f" · **{t['verification']}:** {f['verification']['confirmed']}/{f['verification']['votes']}"
             symbol = f" ({f['location']['symbol']})" if f["location"].get("symbol") else ""
             out += [meta, "", f"**{t['location']}:** `{_loc(f)}`{symbol}", ""]
             out += [f"**{t['evidence']}:**", "", f["evidence"], "", f"**{t['exploit']}:**", "", f["exploit"], "", f"**{t['fix']}:**", "", f["fix"], ""]
@@ -394,6 +575,10 @@ def resolve_language(explicit, state):
     return lang
 
 
+def _write_state(path, state):
+    write_text(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="findings.py", description=__doc__.splitlines()[0])
     parser.add_argument("--findings", default=".owasp-sentinel/findings.json")
@@ -417,15 +602,46 @@ def main(argv=None):
     p = sub.add_parser("set-language")
     p.add_argument("--state", default=".owasp-sentinel/state.json")
     p.add_argument("lang", choices=LANGUAGES)
+    p = sub.add_parser("tally")
+    p.add_argument("--raw", nargs="+", required=True, help="scanner outputs (list or {findings: [...]})")
+    p.add_argument("--votes", nargs="*", default=[], help="verifier vote files (list or {votes: [...]})")
+    p.add_argument("--out", required=True, help="verified.json, written only when every finding is decided")
+    p = sub.add_parser("stamp")
+    p.add_argument("--state", default=".owasp-sentinel/state.json")
+    p.add_argument("--repo", default=".")
+    p.add_argument("--scope", required=True)
     args = parser.parse_args(argv)
 
     try:
         if args.cmd == "set-language":
             state = _read_state(args.state)
             state["language"] = args.lang
-            Path(args.state).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.state).write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            _write_state(args.state, state)
             print(f"language={args.lang}")
+            return 0
+        if args.cmd == "stamp":
+            state = stamp(_read_state(args.state), args.repo, args.scope, now=args.now)
+            _write_state(args.state, state)
+            print(json.dumps(state["revision"], indent=2))
+            return 0
+        if args.cmd == "tally":
+            raw = []
+            for path in args.raw:
+                data = _read_json(path)
+                raw += data.get("findings", []) if isinstance(data, dict) else data
+            votes = []
+            for path in args.votes:
+                data = _read_json(path)
+                votes += data.get("votes", []) if isinstance(data, dict) else data
+            result = tally(raw, votes)
+            complete = not result["needsVote"]
+            if complete:
+                verified = {"confirmed": result["confirmed"], "rejected": result["rejected"]}
+                write_text(args.out, json.dumps(verified, indent=2, ensure_ascii=False) + "\n")
+            print(json.dumps({
+                "complete": complete, "confirmed": len(result["confirmed"]),
+                "rejected": len(result["rejected"]), "needsVote": result["needsVote"],
+            }, indent=2))
             return 0
         store = load_store(args.findings)
         if args.cmd == "merge":
@@ -448,10 +664,9 @@ def main(argv=None):
             state = _read_state(args.state)
             na = _not_applicable(state)
             lang = resolve_language(args.lang, state)
-            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-            Path(args.out).write_text(render_markdown(store, na, args.include_closed, lang) + "\n", encoding="utf-8")
+            write_text(args.out, render_markdown(store, na, args.include_closed, lang, state) + "\n")
             if args.sarif:
-                Path(args.sarif).write_text(json.dumps(render_sarif(store), indent=2) + "\n", encoding="utf-8")
+                write_text(args.sarif, json.dumps(render_sarif(store), indent=2) + "\n")
             print(render_summary(store, na, lang))
     except (FindingsError, json.JSONDecodeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

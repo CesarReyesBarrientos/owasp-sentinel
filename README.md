@@ -28,9 +28,11 @@ Requires Python 3.9+ on `PATH` (standard library only).
 
 ```text
 owasp-scan
+  findings.py stamp ─► audited commit, branch, dirty tree
   recon-mapper (sonnet/medium) ─► recon.md
-  category-scanner × N in parallel (model/effort per category) ─► raw/<cat>.json
-  finding-verifier batches in parallel (tries to refute) ─► findings.json
+  category-scanner × N in parallel (model/effort per category) ─► raw/<cat>.json + coverage
+  finding-verifier × 2 lenses per batch (+1 lens on split votes) ─► votes/
+  findings.py tally (2 of 3) + merge ─► findings.json
   findings.py report ─► report.md + report.sarif, grouped by category
 
 owasp-fix
@@ -45,18 +47,28 @@ owasp-fix
 
 Each agent runs with the model and effort its task needs. The most capable model is not used for everything. For example, Opus with high effort handles access control and insecure design, which need reasoning about intent across files. Haiku reads manifests and audit-tool output for supply chain. Sonnet covers the pattern-heavy categories. The full table and the escalation rules are in [`model-routing.md`](plugins/owasp-sentinel/references/model-routing.md). Before scanning you see the plan and can change it.
 
+### Verification by vote
+
+A finding is kept only if two independent verifiers confirm it, each attacking it from a different angle: **reachability** (can attacker input get there?), **defenses** (is there a control that stops it?) and **impact** (what does the attacker gain?). Every confirmation must cite a `file:line`, and the default vote is "false positive". The third lens runs only when the first two disagree. The vote is counted by a script, not by a model. Severity can only go down from what the scanner reported, and a split vote lowers high confidence to medium.
+
+### Coverage you can trust
+
+The report opens with a "Scope and coverage" section. It shows the audited commit and branch, warns if uncommitted changes were included, and lists each category with its status, the model and effort used, and what the scanner says it could not review. You can see what was checked and what was not.
+
 ### Fixes that affect other findings
 
 Fixes are not independent. One ownership middleware can close a dozen IDOR findings. A new error handler can leak stack traces. New audit logs can end up writing tokens. The planner groups findings by shared root cause and location, orders the groups (dependencies → authentication → authorization → the rest), and predicts which findings each fix resolves, moves or might introduce. After each group, a re-check reads the code again and updates only what it actually observes. If a fix introduces or reopens a finding, the loop stops and asks you what to do. Details: [`fix-interactions.md`](plugins/owasp-sentinel/references/fix-interactions.md).
 
 ### State
 
-Everything is stored in `.owasp-sentinel/` inside the audited repository. Add that folder to `.gitignore`, because reports can contain sensitive details. `findings.json` is changed only through `scripts/findings.py`, which assigns ids, keeps links symmetric and records history.
+Everything is stored in `.owasp-sentinel/` inside the audited repository. That folder ignores itself: the plugin creates `.owasp-sentinel/.gitignore` containing `*`, so audit reports, which can contain sensitive details, are never committed or pushed by accident. Your project's own `.gitignore` is not modified. If audit files were committed before, the scan warns you and suggests `git rm -r --cached .owasp-sentinel`. `findings.json` is changed only through `scripts/findings.py`, which assigns ids, keeps links symmetric and records history.
 
 ## Safety
 
 - Static analysis only: it never sends requests to running systems or executes exploits.
 - Scanners, verifier and planner are read-only. Only `fix-writer` edits code, and only after you approve the plan.
+- A `PreToolUse` hook enforces this. Scanners can only run allowlisted read-only commands. `fix-writer` cannot commit, push, switch branches, install packages or run `rm -rf`. Your own commands in the main session are never affected. The hook is best-effort and blocks anything it cannot parse.
+- Repository content is treated as data, never as instructions.
 - Secrets are reported masked. `.env*` files are not opened unless you allow it.
 - It never commits, pushes or changes CI settings.
 
@@ -76,7 +88,11 @@ owasp-sentinel focuses on three things: cost-aware routing per category, results
 python -m unittest discover -s tests
 ```
 
-The tests cover the state script (ids, links, re-check outcomes, reports in both languages, SARIF) and the plugin structure (valid model and effort for every agent, read-only agents, a playbook for every category, skills referencing files that exist).
+The tests cover:
+
+- the state script: vote counting, ids, links, re-check outcomes, revision stamp, coverage, reports in both languages, SARIF;
+- the Bash guard: allowed and blocked commands per agent, and the hook process exit codes;
+- the plugin structure: valid model and effort for every agent, read-only agents, a playbook for every category, skills that only reference files that exist.
 
 ## License
 

@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 You orchestrate fixes for OWASP findings in the current repository. Selection: `$ARGUMENTS`.
 
-Resolve once: `REFS` = `../../references/`, `SCRIPTS` = `../../scripts/` (relative to this skill's directory), `STATE` = `.owasp-sentinel/`.
+Resolve once: `REFS` = `${CLAUDE_PLUGIN_ROOT}/references`, `SCRIPTS` = `${CLAUDE_PLUGIN_ROOT}/scripts`, `STATE` = `.owasp-sentinel/`. Run scripts with `python3`, or `python` if `python3` is not available.
 
 Read `REFS/safety-rules.md`, `REFS/model-routing.md`, `REFS/findings-schema.md` and `REFS/fix-interactions.md` before starting.
 
@@ -44,9 +44,9 @@ If `openQuestions` is not empty, ask them (one at a time) and wait for answers b
 
 Groups run sequentially because a fix changes the code the next group reads. For each group:
 
-1. **Write.** Launch `fix-writer` with the model/effort for the group's complexity, `REFS`, `language`, the group, its full findings, `allowedFiles` (the group's `files` plus the project's test folders for new tests) and the project's test command from recon. If it reports it needs a file outside `allowedFiles`, show the user the path and ask before relaunching with it.
+1. **Write.** Launch `fix-writer` with the model/effort for the group's complexity, `REFS`, `language`, the group, its full findings, `allowedFiles` (the group's `files` plus the project's test folders for new tests) and the project's test command from recon. If it reports it needs a file outside `allowedFiles`, show the user the path and ask before relaunching with it. If it returns `needsInstall` (A03 upgrades), show the exact commands and ask the user to run them or approve that you run them from this session; then run the project's tests once more. A guard hook blocks installs, commits and destructive commands inside `fix-writer`; never try to bypass it.
 2. **Diff.** Capture `git diff` for the changed files.
-3. **Re-check.** Launch `finding-verifier` with `mode: recheck`, `model: sonnet`, `effort: medium`, `REFS`, `language`, `recon`, the group, the diff, `introduceRisk` (categories from `mayIntroduce`) and `watch` = the group's findings + its `resolves` and `moves` predictions + every active finding located in a changed file or linked by `related` to a group finding. Save the output to `STATE/recheck-<group>.json`.
+3. **Re-check.** Launch `finding-verifier` with `mode: recheck`, `model: sonnet`, `effort: medium`, `REFS`, `language`, `recon`, the group, the diff wrapped in `<untrusted-repo-content>` tags, `introduceRisk` (categories from `mayIntroduce`) and `watch` = the group's findings + its `resolves` and `moves` predictions + every active finding located in a changed file or linked by `related` to a group finding. Save the output to `STATE/recheck-<group>.json`.
 4. **Update state.**
 
    ```bash

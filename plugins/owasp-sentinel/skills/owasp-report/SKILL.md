@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 **Language: before your first message, resolve the language with `REFS/language.md` (explicit request → saved `state.json` → the user's message). Every message to the user uses it. The user can switch at any time.**
 
-Resolve once: `REFS` = `../../references/`, `SCRIPTS` = `../../scripts/` (relative to this skill's directory), `STATE` = `.owasp-sentinel/`. Arguments: `$ARGUMENTS`.
+Resolve once: `REFS` = `${CLAUDE_PLUGIN_ROOT}/references`, `SCRIPTS` = `${CLAUDE_PLUGIN_ROOT}/scripts`, `STATE` = `.owasp-sentinel/`. Run scripts with `python3`, or `python` if `python3` is not available. Arguments: `$ARGUMENTS`.
 
 If `STATE/findings.json` does not exist, tell the user to run `/owasp-sentinel:owasp-scan` first and STOP.
 
