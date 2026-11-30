@@ -218,7 +218,9 @@ class ReviewRegressionTests(unittest.TestCase):
                 self.assertFalse(guard.decide(payload(command, "owasp-sentinel:fix-writer"))[0])
 
     def test_fix_writer_still_runs_tests_through_wrappers(self):
-        for command in ("npx jest src/auth", "timeout 300 npm test", "env CI=1 npm test", "python -m pytest -q"):
+        for command in ("npx jest src/auth", "timeout 300 npm test", "env CI=1 npm test", "python -m pytest -q",
+                        'cd "C:/repo/.owasp-sentinel/worktrees/s1" && npm test',
+                        "cd /repo/.owasp-sentinel/worktrees/s1 && python -m pytest tests/test_orders.py"):
             with self.subTest(command=command):
                 self.assertTrue(guard.decide(payload(command, "owasp-sentinel:fix-writer"))[0])
 

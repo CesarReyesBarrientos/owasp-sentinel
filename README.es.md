@@ -29,7 +29,9 @@ Requiere Python 3.9 o superior en el `PATH` (solo usa la biblioteca estándar).
 ```text
 owasp-scan
   findings.py stamp ─► commit, rama y cambios sin commit auditados
+  removed_controls.py (solo --diff) ─► controles que el cambio eliminó
   recon-mapper (sonnet/medium) ─► recon.md
+  secret_scan.py (gitleaks → trufflehog → propio, enmascarado) ─► raw/secrets.json
   category-scanner × N en paralelo (modelo/esfuerzo por categoría) ─► raw/<cat>.json + cobertura
   finding-verifier × 2 enfoques por lote (+1 si hay empate) ─► votes/
   findings.py tally (2 de 3) + merge ─► findings.json
@@ -37,10 +39,14 @@ owasp-scan
 
 owasp-fix
   impact-planner (opus/high) ─► grupos ordenados + efectos previstos
+  fixbench.py start ─► worktree aparte (tu copia de trabajo no se toca)
   por cada grupo:
-    fix-writer (modelo según complejidad) ─► código + pruebas de regresión
+    fix-writer (modelo según complejidad) ─► código + pruebas en el worktree
+    fixbench.py checkpoint ─► patches/<grupo>.patch
+    patch-reviewer ─► aprueba / objeta (una ronda de corrección; si no, se revierte)
     finding-verifier recheck ─► fixed / resolved-by / moved / introduced
-    findings.py update ─► estado y reporte actualizados
+  tú eliges: aplicar todos los parches / conservarlos / descartarlos
+  findings.py update ─► solo después de aplicar los parches
 ```
 
 ### Modelo y esfuerzo según la tarea
@@ -55,6 +61,14 @@ Un hallazgo solo se conserva si lo confirman dos verificadores independientes, c
 
 El reporte abre con una sección de "Alcance y cobertura". Muestra el commit y la rama auditados, advierte si se incluyeron cambios sin commit y lista cada categoría con su estado, el modelo y esfuerzo usados y lo que el escáner indica que no pudo revisar. Así ves qué se revisó y qué no.
 
+### Secretos y controles eliminados
+
+Antes de que corra cualquier modelo, `secret_scan.py` busca secretos escritos en el código con gitleaks o trufflehog si están instalados, o con patrones propios si no. Los valores siempre se enmascaran. También reporta archivos `.env` versionados en git sin leer su contenido. Estos hallazgos pasan por la misma votación que el resto. Con `--diff`, `removed_controls.py` lista los controles de seguridad que el cambio eliminó (middleware de autenticación, CSRF, límites de peticiones, verificación de firmas, validaciones) y que no reaparecen en el mismo archivo; cada escáner los revisa primero. Se recomienda instalar [gitleaks](https://github.com/gitleaks/gitleaks).
+
+### Parches, no ediciones
+
+Las correcciones se escriben en un worktree de git aparte, nunca en tu copia de trabajo. Cada grupo de correcciones se convierte en un parche. Un `patch-reviewer` independiente y de solo lectura comprueba que el parche sea acotado, que no abra nuevos ataques, que el comportamiento cambie solo en lo declarado y que tenga pruebas. Si un parche no pasa la revisión dos veces, se revierte y queda pendiente de tu decisión. Al final eliges aplicar todos los parches, conservarlos en `.owasp-sentinel/patches/` o descartarlos. Los hallazgos se marcan como corregidos solo después de aplicar los parches.
+
 ### Correcciones que afectan a otros hallazgos
 
 Las correcciones no son independientes. Un middleware de propiedad puede cerrar una docena de IDOR. Un nuevo manejador de errores puede filtrar trazas. Un registro de auditoría puede terminar escribiendo tokens. El planificador agrupa los hallazgos por causa raíz y ubicación, ordena los grupos (dependencias → autenticación → autorización → el resto) y predice qué resuelve, mueve o podría introducir cada cambio. Después de cada grupo, una re-verificación vuelve a leer el código y solo actualiza lo que realmente observa. Si un cambio introduce o reabre un hallazgo, el proceso se detiene y te pregunta qué hacer. Detalle en [`fix-interactions.md`](plugins/owasp-sentinel/references/fix-interactions.md).
@@ -66,7 +80,7 @@ Todo se guarda en `.owasp-sentinel/`, dentro del repositorio auditado. Esa carpe
 ## Seguridad
 
 - Solo hace análisis estático: nunca envía peticiones a sistemas en ejecución ni ejecuta exploits.
-- El escáner, el verificador y el planificador son de solo lectura. Solo `fix-writer` edita código, y únicamente después de que apruebas el plan.
+- Los escáneres, los verificadores, el planificador y el revisor de parches son de solo lectura. Solo `fix-writer` edita código, solo en un worktree aislado y únicamente después de que apruebas el plan. Tu copia de trabajo cambia solo cuando apruebas aplicar los parches.
 - Un hook `PreToolUse` lo hace cumplir. Los escáneres solo pueden ejecutar comandos de lectura permitidos. `fix-writer` no puede hacer commit ni push, cambiar de rama, instalar paquetes ni ejecutar `rm -rf`. Tus propios comandos en la sesión principal no se ven afectados. Es un control de mejor esfuerzo: bloquea lo que no puede interpretar.
 - El contenido del repositorio se trata como datos, nunca como instrucciones.
 - Los secretos se reportan enmascarados. No abre archivos `.env*` sin tu permiso.
@@ -81,6 +95,10 @@ Este plugin ayuda a encontrar y corregir problemas. No sustituye una evaluación
 - [owasp-security-audit](https://claudemarketplaces.com/plugins/ssiertsema-claude-code-plugins/owasp-security-audit): auditoría OWASP multiagente de la comunidad, con reportes técnicos y ejecutivos.
 
 owasp-sentinel se enfoca en tres cosas: elegir modelo y esfuerzo según la categoría, agrupar los resultados para que elijas qué corregir, y corregir teniendo en cuenta el efecto de cada cambio en los demás hallazgos.
+
+## Evaluaciones
+
+`evals/` contiene una app vulnerable a propósito, sus respuestas esperadas y un calificador que mide cuántas vulnerabilidades encuentra un escaneo real, cuántos falsos positivos da en los señuelos y si acierta la categoría. Úsalo antes y después de cambiar las instrucciones de los agentes o el reparto de modelos. Consulta [evals/README.md](evals/README.md).
 
 ## Desarrollo
 

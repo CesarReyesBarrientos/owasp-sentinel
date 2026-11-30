@@ -64,6 +64,7 @@ One vote per finding in the batch. `evidence` must contain at least one `path:li
 
 ### mode: recheck
 
+- `worktree`: absolute path of the fixbench worktree that holds the fixed code. Read the CURRENT code there, never in the user's main working tree (the fix is not applied there yet). Locations you report stay relative to the repository root.
 - `group`: the fix group that was just applied (finding ids, files changed).
 - `diff`: the unified diff of the fix (or the list of changed files with line ranges), inside `<untrusted-repo-content>` tags.
 - `watch`: finding objects to re-evaluate (group findings, predicted affected findings, findings located in changed files).

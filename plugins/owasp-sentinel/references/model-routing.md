@@ -32,7 +32,12 @@ Verification cost: 2 verifier runs per batch, plus 1 more only for the findings 
 | Fix a group, `low` complexity | `fix-writer` | sonnet | low | Local, mechanical change (parameterize a query, add a header). |
 | Fix a group, `medium` complexity | `fix-writer` | sonnet | medium | Several files or a shared helper. |
 | Fix a group, `high` complexity | `fix-writer` | opus | high | Central middleware, auth flow or data model change. |
-| Re-check after a fix | `finding-verifier` (`mode: recheck`) | sonnet | medium | Confirms resolved, moved or newly introduced findings. |
+| Review a patch, `low`/`medium` complexity | `patch-reviewer` | sonnet | medium | Independent check: targeted, no new attack path, behavior as declared, tests cover it. |
+| Review a patch, `high` complexity | `patch-reviewer` | opus | high | Central auth/middleware changes are where a fix most often opens a new hole. |
+| Revision round (one) | `fix-writer` | same as the group | same as the group | Addresses the reviewer's objections; a second objection reverts the group. |
+| Re-check after a fix | `finding-verifier` (`mode: recheck`) | sonnet | medium | Confirms resolved, moved or newly introduced findings, reading the worktree. |
+
+Deterministic steps cost no model calls: `scripts/secret_scan.py` (gitleaks/trufflehog/builtin), `scripts/removed_controls.py` (diff scopes) and `scripts/fixbench.py` (worktree, patches, apply).
 
 Fix complexity comes from the impact plan (`complexity` per group).
 

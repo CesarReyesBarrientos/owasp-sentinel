@@ -1,0 +1,20 @@
+{
+  "name": "vuln-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deliberately vulnerable evaluation fixture for owasp-sentinel. Never install, run or deploy.",
+  "main": "src/app.js",
+  "scripts": {
+    "start": "node src/app.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "express": "^4.17.1",
+    "jsonwebtoken": "8.5.1",
+    "lodash": "4.17.15",
+    "node-serialize": "0.0.4",
+    "cors": "*",
+    "mysql2": "^2.3.0",
+    "node-fetch": "^2.6.1"
+  }
+}

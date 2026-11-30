@@ -12,7 +12,7 @@ import findings as fx  # noqa: E402
 
 MODELS = {"haiku", "sonnet", "opus"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
-READ_ONLY_AGENTS = {"recon-mapper", "category-scanner", "finding-verifier", "impact-planner"}
+READ_ONLY_AGENTS = {"recon-mapper", "category-scanner", "finding-verifier", "impact-planner", "patch-reviewer"}
 
 
 def frontmatter(path):
@@ -57,6 +57,16 @@ class AgentTests(unittest.TestCase):
             tools = {t.strip() for t in self.agents[name][0]["tools"].split(",")}
             with self.subTest(agent=name):
                 self.assertFalse(tools & {"Edit", "Write", "NotebookEdit"})
+
+    def test_patch_reviewer_has_no_shell(self):
+        tools = {t.strip() for t in self.agents["patch-reviewer"][0]["tools"].split(",")}
+        self.assertNotIn("Bash", tools)
+
+    def test_no_script_shadows_a_stdlib_module(self):
+        stdlib = set(sys.stdlib_module_names) if hasattr(sys, "stdlib_module_names") else {"secrets", "json", "re"}
+        for script in (PLUGIN / "scripts").glob("*.py"):
+            with self.subTest(script=script.name):
+                self.assertNotIn(script.stem, stdlib)
 
     def test_every_agent_receives_language(self):
         for name, (_, text) in self.agents.items():

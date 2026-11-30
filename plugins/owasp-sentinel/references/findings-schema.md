@@ -10,7 +10,13 @@ All state lives in `.owasp-sentinel/` at the root of the audited repository:
 | `votes/<batch>-<lens>.json` | orchestrator (from each `finding-verifier` vote) | One lens's votes for one batch. |
 | `verified.json` | `findings.py tally` | Findings that won 2 of 3 lensed votes, and the rejected ones. |
 | `findings.json` | orchestrator | Verified findings; the single source of truth. |
+| `raw/secrets.json` | `scripts/secret_scan.py` | Masked secret findings (provisional ids `A04-Snnn`) and the `tool` that produced them; voted like scanner output. |
+| `removed-controls.json` | `scripts/removed_controls.py` | Diff scopes only: leads for security controls the change removed (not findings). |
 | `plan.json` | orchestrator (from `impact-planner`) | Current fix plan and progress per group. |
+| `fixbench.json` | `scripts/fixbench.py` | Fix session: worktree path, base commit, checkpoints per group, closed flag. |
+| `worktrees/<session>/` | `scripts/fixbench.py` | Detached git worktree where `fix-writer` edits code. |
+| `patches/<group>.patch`, `patches/all.patch` | `scripts/fixbench.py` | Per-group and cumulative patches the user applies, keeps or discards. |
+| `review-<group>.json`, `recheck-<group>.json` | orchestrator | `patch-reviewer` verdicts and `finding-verifier` rechecks; `findings.py update` runs only after the patch is applied. |
 | `report.md` / `report.sarif` | `scripts/findings.py report` | Human report grouped by category / SARIF 2.1.0 for code-scanning tools. |
 
 Subagents return text/JSON to the orchestrator; only the orchestrator writes these files. `findings.json` is changed ONLY through `scripts/findings.py` (`merge`, `update`, `accept`), never edited by hand, so ids, links and history stay consistent.

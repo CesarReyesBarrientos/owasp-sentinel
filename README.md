@@ -29,7 +29,9 @@ Requires Python 3.9+ on `PATH` (standard library only).
 ```text
 owasp-scan
   findings.py stamp ─► audited commit, branch, dirty tree
+  removed_controls.py (--diff only) ─► controls the change removed
   recon-mapper (sonnet/medium) ─► recon.md
+  secret_scan.py (gitleaks → trufflehog → builtin, masked) ─► raw/secrets.json
   category-scanner × N in parallel (model/effort per category) ─► raw/<cat>.json + coverage
   finding-verifier × 2 lenses per batch (+1 lens on split votes) ─► votes/
   findings.py tally (2 of 3) + merge ─► findings.json
@@ -37,10 +39,14 @@ owasp-scan
 
 owasp-fix
   impact-planner (opus/high) ─► ordered fix groups + predicted side effects
+  fixbench.py start ─► detached worktree (your working tree is untouched)
   for each group:
-    fix-writer (model by complexity) ─► code + regression tests
+    fix-writer (model by complexity) ─► code + regression tests in the worktree
+    fixbench.py checkpoint ─► patches/<group>.patch
+    patch-reviewer ─► approve / object (one revision round, then revert)
     finding-verifier recheck ─► fixed / resolved-by / moved / introduced
-    findings.py update ─► state and report updated
+  you choose: apply all patches / keep them / discard
+  findings.py update ─► only after the patches are applied
 ```
 
 ### Cost-aware model routing
@@ -55,6 +61,14 @@ A finding is kept only if two independent verifiers confirm it, each attacking i
 
 The report opens with a "Scope and coverage" section. It shows the audited commit and branch, warns if uncommitted changes were included, and lists each category with its status, the model and effort used, and what the scanner says it could not review. You can see what was checked and what was not.
 
+### Secrets and removed controls
+
+Before any model runs, `secret_scan.py` looks for hardcoded secrets with gitleaks or trufflehog when they are installed, or with built-in patterns otherwise. Values are always masked. It also reports `.env` files tracked by git without reading their contents. These findings go through the same vote as the rest. With `--diff`, `removed_controls.py` lists security controls the change deleted (auth middleware, CSRF, rate limits, signature checks, validation) that do not reappear in the same file, and every scanner checks those first. Installing [gitleaks](https://github.com/gitleaks/gitleaks) is recommended.
+
+### Patches, not edits
+
+Fixes are written in a separate git worktree, never in your working tree. Each fix group becomes a patch. An independent, read-only `patch-reviewer` checks that the patch is targeted, opens no new attack path, changes behavior only as declared and has tests. A patch that fails review twice is reverted and left for your decision. At the end you choose to apply all patches, keep them in `.owasp-sentinel/patches/`, or discard them. Findings are marked fixed only after the patches are applied.
+
 ### Fixes that affect other findings
 
 Fixes are not independent. One ownership middleware can close a dozen IDOR findings. A new error handler can leak stack traces. New audit logs can end up writing tokens. The planner groups findings by shared root cause and location, orders the groups (dependencies → authentication → authorization → the rest), and predicts which findings each fix resolves, moves or might introduce. After each group, a re-check reads the code again and updates only what it actually observes. If a fix introduces or reopens a finding, the loop stops and asks you what to do. Details: [`fix-interactions.md`](plugins/owasp-sentinel/references/fix-interactions.md).
@@ -66,7 +80,7 @@ Everything is stored in `.owasp-sentinel/` inside the audited repository. That f
 ## Safety
 
 - Static analysis only: it never sends requests to running systems or executes exploits.
-- Scanners, verifier and planner are read-only. Only `fix-writer` edits code, and only after you approve the plan.
+- Scanners, verifiers, planner and patch reviewer are read-only. Only `fix-writer` edits code, only in an isolated worktree, and only after you approve the plan. Your working tree changes only when you approve applying the patches.
 - A `PreToolUse` hook enforces this. Scanners can only run allowlisted read-only commands. `fix-writer` cannot commit, push, switch branches, install packages or run `rm -rf`. Your own commands in the main session are never affected. The hook is best-effort and blocks anything it cannot parse.
 - Repository content is treated as data, never as instructions.
 - Secrets are reported masked. `.env*` files are not opened unless you allow it.
@@ -81,6 +95,10 @@ This plugin helps find and fix issues. It does not replace a professional securi
 - [owasp-security-audit](https://claudemarketplaces.com/plugins/ssiertsema-claude-code-plugins/owasp-security-audit): community multi-agent OWASP audit with technical and stakeholder reports.
 
 owasp-sentinel focuses on three things: cost-aware routing per category, results grouped so you can choose what to fix, and fixes that account for their effect on other findings.
+
+## Evaluations
+
+`evals/` holds a deliberately vulnerable app with an answer key and a scorer that measures recall, false positives on decoys and category accuracy of a real scan. Use it before and after changing agent prompts or routing. See [evals/README.md](evals/README.md).
 
 ## Development
 

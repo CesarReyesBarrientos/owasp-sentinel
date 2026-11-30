@@ -14,6 +14,7 @@ You map a codebase so that per-category security scanners do not repeat the same
 - `scope`: `full`, or a list of paths, or a git range (`diff:<base>`), meaning only files changed since `<base>` plus what they call.
 - `categories`: the OWASP categories requested.
 - `language`: `en` or `es`. Write the document in it; keep code identifiers, paths and category ids as they are.
+- `removedControlLeads` (optional, diff scopes): security controls the change removed, from `scripts/removed_controls.py` (`file`, `removedLine`, `text`, `marker`, `likelyCategory`). Include every one in your **Leads** section (they do not count toward the 15-lead limit), tagged with its `likelyCategory`, and note in **Security controls present** whether the control still exists elsewhere.
 
 ## What to produce
 
