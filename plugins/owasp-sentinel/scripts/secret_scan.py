@@ -3,7 +3,8 @@
 
 Subcommand:
   scan  Run gitleaks or trufflehog when available (builtin regex fallback), report tracked .env files,
-        and write A04 raw findings with every secret value masked.
+        and write A04 raw findings with every secret value masked. Paths matching .owasp-sentinelignore are
+        skipped; generic assignments in test/fixture/example paths are dropped unless --include-tests.
 
 Loaded by tests under another module name: as a script it never shadows the stdlib "secrets" module.
 """
@@ -20,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from findings import FindingsError, validate_finding, write_text  # noqa: E402
+from ignore_rules import is_ignored, load_ignore  # noqa: E402
 
 TOOLS = ("gitleaks", "trufflehog")
 SKIP_DIRS = {".git", ".owasp-sentinel", "node_modules", "vendor", "dist", "build", ".venv", "venv", "__pycache__"}
@@ -27,6 +29,8 @@ LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap
              "composer.lock", "Gemfile.lock", "Cargo.lock", "go.sum", "packages.lock.json", "bun.lockb"}
 ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 LOW_DIRS = {"test", "tests", "__tests__", "fixtures", "examples", "docs"}
+TEST_DIRS = {"test", "tests", "__tests__", "spec", "fixtures", "testdata", "examples"}
+TEST_FILE = re.compile(r"(?:_test|\.test|\.spec)\.[^./]+$")
 MAX_BYTES = 1024 * 1024
 TOOL_TIMEOUT = 900
 
@@ -100,6 +104,12 @@ def excluded(path, repo):
         return True
     full = Path(repo) / path
     return any(p.is_symlink() for p in [full, *full.parents][:len(parts)]) or is_link_or_env(full)
+
+
+def is_test_path(path):
+    """Test, fixture and example files, where generic password/token assignments are almost always fake."""
+    parts = path.split("/")
+    return bool(set(parts[:-1]) & TEST_DIRS) or bool(TEST_FILE.search(parts[-1]))
 
 
 def is_placeholder(value):
@@ -261,8 +271,9 @@ def env_finding(path, seq):
     }
 
 
-def scan(repo, tool="auto", input_path=None):
+def scan(repo, tool="auto", input_path=None, include_tests=False):
     repo = Path(repo)
+    ignore = load_ignore(repo)
     if input_path:
         used, hits = load_tool_input(input_path, tool, repo)
     elif tool == "builtin":
@@ -287,11 +298,13 @@ def scan(repo, tool="auto", input_path=None):
     seen, kept = set(), []
     for hit in hits:
         key = (hit["file"], hit["line"], hit["kind"])
-        if not hit["file"] or excluded(hit["file"], repo) or key in seen:
+        if not hit["file"] or excluded(hit["file"], repo) or key in seen or is_ignored(hit["file"], ignore):
+            continue
+        if hit["kind"] == "generic" and not include_tests and is_test_path(hit["file"]):
             continue
         seen.add(key)
         kept.append(hit)
-    envs = tracked_env_files(repo)
+    envs = [e for e in tracked_env_files(repo) if not is_ignored(e, ignore)]
     found = [secret_finding(h, i) for i, h in enumerate(kept, 1)]
     found += [env_finding(p, len(found) + i) for i, p in enumerate(envs, 1)]
     for f in found:
@@ -307,9 +320,11 @@ def main(argv=None):
     s.add_argument("--out", required=True, help="raw findings JSON, e.g. .owasp-sentinel/raw/secrets.json")
     s.add_argument("--tool", choices=["auto", "gitleaks", "trufflehog", "builtin"], default="auto")
     s.add_argument("--input", help="parse an existing gitleaks or trufflehog JSON report instead of running a tool")
+    s.add_argument("--include-tests", action="store_true",
+                   help="keep generic password/secret/token matches in test, fixture and example paths")
     args = p.parse_args(argv)
     try:
-        result, env_count = scan(args.repo, args.tool, args.input)
+        result, env_count = scan(args.repo, args.tool, args.input, args.include_tests)
     except (FindingsError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

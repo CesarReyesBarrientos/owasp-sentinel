@@ -37,12 +37,13 @@ Verification cost: 2 verifier runs per batch, plus 1 more only for the findings 
 | Revision round (one) | `fix-writer` | same as the group | same as the group | Addresses the reviewer's objections; a second objection reverts the group. |
 | Re-check after a fix | `finding-verifier` (`mode: recheck`) | sonnet | medium | Confirms resolved, moved or newly introduced findings, reading the worktree. |
 
-Deterministic steps cost no model calls: `scripts/secret_scan.py` (gitleaks/trufflehog/builtin), `scripts/removed_controls.py` (diff scopes) and `scripts/fixbench.py` (worktree, patches, apply).
+Deterministic steps cost no model calls: `scripts/secret_scan.py` (gitleaks/trufflehog/builtin), `scripts/memory.py` (incremental plan and reused decisions), `scripts/removed_controls.py` (diff scopes) and `scripts/fixbench.py` (worktree, patches, apply).
 
 Fix complexity comes from the impact plan (`complexity` per group).
 
 ## Scaling rules
 
+- **Incremental re-scans.** When `scripts/memory.py plan` says `incremental`, recon runs in `mode: update` with `sonnet`/`low` (it re-verifies only what touches changed files), scanners keep their model and effort but read only changed files (`scope: incremental`), categories with no relevant change are `reused` with no agent, and only findings memory has not decided (`needed.json`) are voted. The decision memory and `carry` are deterministic and cost no model calls.
 - **Repository size.** Recon returns a `size` tier. For `large`, split a category scan into shards by module (one scanner per shard, same model/effort) instead of raising the model. At most 4 shards per category.
 - **Small repositories.** For `small` (under ~50 source files), A02, A04, A08 and A10 drop one effort level (never below `low`). Model choice does not change.
 - **Not applicable.** A category recon marks `not-applicable` (e.g. A07 in a library with no auth) is skipped and listed as such in the report.

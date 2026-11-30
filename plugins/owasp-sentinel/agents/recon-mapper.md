@@ -16,6 +16,10 @@ You map a codebase so that per-category security scanners do not repeat the same
 - `language`: `en` or `es`. Write the document in it; keep code identifiers, paths and category ids as they are.
 - `removedControlLeads` (optional, diff scopes): security controls the change removed, from `scripts/removed_controls.py` (`file`, `removedLine`, `text`, `marker`, `likelyCategory`). Include every one in your **Leads** section (they do not count toward the 15-lead limit), tagged with its `likelyCategory`, and note in **Security controls present** whether the control still exists elsewhere.
 
+- `knownFacts` (optional): security facts remembered from a previous scan (auth mechanism, guards, public routes, accepted risks). They are hints, not truth: re-verify each one against the current code before you use it, and drop or correct the ones that no longer hold.
+- `ignoredPaths` (optional): globs from `.owasp-sentinelignore`. Do not map or count those paths.
+- `mode` (optional): `update` for an incremental re-scan, with `previousRecon` (path of the previous recon document) and `changedFiles` (paths changed, added or deleted since that recon). Read the previous recon, then read only the changed files and what they directly touch. Re-verify every fact, entry point, control and lead that cites a changed file; keep the rest as it was. Return the full document (same sections), with a short **Changes since previous recon** section at the top listing what you added, changed or removed, and mark changed rows with `(changed)`. Do not re-map unchanged parts of the repository.
+
 ## What to produce
 
 Return one Markdown document with these sections, each with `path:line` evidence:

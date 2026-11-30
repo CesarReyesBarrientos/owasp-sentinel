@@ -19,7 +19,7 @@ Requires Python 3.9+ on `PATH` (standard library only).
 
 | Command | What it does |
 | --- | --- |
-| `/owasp-sentinel:owasp-scan [A01,A05] [--diff <ref>] [--path <dir>]` | Maps the repository, shows the cost plan (model and effort per agent), runs one scanner per category in parallel, verifies findings and shows them grouped by category. |
+| `/owasp-sentinel:owasp-scan [A01,A05] [--diff <ref>] [--path <dir>] [--full] [--forget]` | Maps the repository, shows the cost plan (model and effort per agent), runs one scanner per category in parallel, verifies findings and shows them grouped by category. Re-scans only look at what changed (`--full` rescans everything, `--forget` deletes the scan memory). |
 | `/owasp-sentinel:owasp-fix <A01 \| A05-001,A05-003 \| critical>` | Plans the fixes with their cross-finding impact, applies them group by group with regression tests, and re-checks what each fix resolved, moved or introduced. |
 | `/owasp-sentinel:owasp-report [A01 \| all \| accept <id> <reason>]` | Shows the current findings, regenerates `report.md` and `report.sarif`, and records accepted risks. |
 | `/owasp-sentinel:owasp-lang <en\|es>` | Sets the language for conversation and reports. |
@@ -77,6 +77,22 @@ Fixes are not independent. One ownership middleware can close a dozen IDOR findi
 
 Everything is stored in `.owasp-sentinel/` inside the audited repository. That folder ignores itself: the plugin creates `.owasp-sentinel/.gitignore` containing `*`, so audit reports, which can contain sensitive details, are never committed or pushed by accident. Your project's own `.gitignore` is not modified. If audit files were committed before, the scan warns you and suggests `git rm -r --cached .owasp-sentinel`. `findings.json` is changed only through `scripts/findings.py`, which assigns ids, keeps links symmetric and records history.
 
+### Incremental scans and memory
+
+A re-scan should not pay again for code that did not change. After each full-repository scan, `scripts/memory.py` keeps a local memory in `.owasp-sentinel/memory.json`: a hash of every file and the vote result for every finding, keyed by a fingerprint of the code around it (category, path and the 7 lines around the finding, whitespace-trimmed). The model's wording is not part of the key, so a finding phrased differently is still recognized.
+
+On the next scan:
+
+- Only changed, added or deleted files are scanned. Recon updates its previous map instead of starting over (Sonnet, low effort). A category with no relevant change is marked "reused" and launches no agent.
+- Findings in untouched files are carried over as they were (id, severity, accepted risk, history), and so are rejections there. Every finding in a changed or added file is verified again. A finding the scanners report again in an untouched file is also verified again, unless it was already confirmed: a previous rejection never hides it, because a change in another file (for example, a guard removed from a middleware) can make it real.
+- If nothing changed, the report is regenerated without running any agent.
+
+Memory only saves work: it never changes what a fresh full scan would conclude. Any edit to a file changes its hash. A new plugin minor version or a change in the scan rules (`POLICY_VERSION` in `memory.py`) forces a full scan, and so does an unreadable or invalid `memory.json`. A change in one file can also fix code in another (for example, a guard added in a middleware) that an incremental scan does not re-check, so after 5 incremental scans in a row, or 30 days after the last full scan, the next scan is full automatically. Use `--full` to rescan everything once, or `--forget` to delete the memory. If a file is edited while the scan runs, its previous results are not carried and the scan says so; run it again. `--diff` and `--path` scans do not use memory.
+
+To leave paths out of every scan (generated code, vendored copies, fixtures), list them in `.owasp-sentinelignore` at the repository root, one gitignore-style glob per line (`dist/`, `**/*.min.js`, `src/legacy/`). The secret scanner, recon and scanners skip them. The secret scanner also drops generic `password = "..."` matches in test, fixture and example paths, where they are almost always fake. Provider keys and private keys there are still reported as low severity. `secret_scan.py --include-tests` keeps everything.
+
+If the [Engram](https://github.com/Gentleman-Programming/engram) memory server is available in your session, the scan also saves recon's security facts (auth mechanism, where guards are applied, public routes, accepted risks) under `owasp-sentinel/<repo>/facts` and gives them to recon next time as facts to re-check. It never stores findings' evidence or secrets there. Engram is optional. Without it, the same facts are kept in `memory.json`.
+
 ## Safety
 
 - Static analysis only: it never sends requests to running systems or executes exploits.
@@ -109,6 +125,7 @@ python -m unittest discover -s tests
 The tests cover:
 
 - the state script: vote counting, ids, links, re-check outcomes, revision stamp, coverage, reports in both languages, SARIF;
+- scan memory: incremental plans, ignore globs, code fingerprints, reused and carried decisions, and an end-to-end two-scan run;
 - the Bash guard: allowed and blocked commands per agent, and the hook process exit codes;
 - the plugin structure: valid model and effort for every agent, read-only agents, a playbook for every category, skills that only reference files that exist.
 

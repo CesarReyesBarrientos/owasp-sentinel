@@ -42,6 +42,15 @@ class MergeTests(unittest.TestCase):
         mapping = fx.merge(store, [raw("A05-P009")], now=NOW)
         self.assertEqual(mapping["A05-P009"], "A05-008")
 
+    def test_duplicate_final_ids_in_one_batch_get_fresh_ids(self):
+        store = empty_store()
+        fx.merge(store, [raw("A05-P001")], now=NOW)
+        fx.merge(store, [raw("A05-P009"), raw("A05-002", file="src/x.js"), raw("A05-002", file="src/y.js")],
+                 now=NOW, keep_status=True)
+        ids = [f["id"] for f in store["findings"]]
+        self.assertEqual(len(ids), 4)
+        self.assertEqual(len(set(ids)), 4)
+
     def test_remaps_provisional_links_and_makes_them_symmetric(self):
         store = empty_store()
         fx.merge(store, [

@@ -3,7 +3,8 @@
 
 Subcommands:
   tally         Count lensed verifier votes (2 of 3) and decide which raw findings survive.
-  merge         Add verified findings, assigning final ids and remapping provisional links.
+  merge         Add verified findings, assigning final ids and remapping provisional links (--keep-status for
+                reused.json from memory.py, so accepted-risk survives a re-scan).
   update        Apply a recheck result after a fix group.
   accept        Mark a finding as accepted risk.
   stamp         Record the audited revision (commit, branch, dirty tree, scope) in state.json.
@@ -54,7 +55,7 @@ LABELS = {
         "coverage": "Scope and coverage", "revision": "Revision", "dirty": "uncommitted changes included",
         "clean": "clean working tree", "unknown_rev": "not a git repository", "scope": "Scope",
         "plugin": "Plugin version", "modelcol": "Model/effort", "coveragecol": "Coverage / reason",
-        "not_scanned": "not scanned", "verified": "{c} confirmed by at least 2 of 3 verifiers; {r} rejected",
+        "not_scanned": "not scanned", "reused": "reused", "verified": "{c} confirmed by at least 2 of 3 verifiers; {r} rejected",
         "verification": "Verification", "latent_severity": "low (latent)", "latent": "Latent",
         "latent_note": "present in shipped code but not exploitable today; fix as hardening.",
         "limits": "Static analysis only: no requests were sent to running systems. Areas listed as not reviewed may still contain issues.",
@@ -70,7 +71,7 @@ LABELS = {
         "coverage": "Alcance y cobertura", "revision": "Revisión", "dirty": "incluye cambios sin commit",
         "clean": "árbol de trabajo limpio", "unknown_rev": "no es un repositorio git", "scope": "Alcance",
         "plugin": "Versión del plugin", "modelcol": "Modelo/esfuerzo", "coveragecol": "Cobertura / motivo",
-        "not_scanned": "no escaneada", "verified": "{c} confirmados por al menos 2 de 3 verificadores; {r} descartados",
+        "not_scanned": "no escaneada", "reused": "reutilizada", "verified": "{c} confirmados por al menos 2 de 3 verificadores; {r} descartados",
         "verification": "Verificación", "latent_severity": "baja (latente)", "latent": "Latente",
         "latent_note": "está en código que se publica, pero hoy no es explotable; corrígelo como endurecimiento.",
         "limits": "Solo análisis estático: no se enviaron peticiones a sistemas en ejecución. Las áreas marcadas como no revisadas pueden contener problemas.",
@@ -292,27 +293,38 @@ def next_seq(store):
     return seq
 
 
-def merge(store, confirmed, rejected=(), now=None, default_status="open"):
-    """Assign final ids to new findings, remap provisional links, return {provisional: final}."""
+def merge(store, confirmed, rejected=(), now=None, default_status="open", keep_status=False):
+    """Assign final ids to new findings, remap provisional links, return {provisional: final}.
+
+    keep_status keeps an accepted-risk status; only for findings reused from scan memory, never for scanner output.
+    """
     now = now_iso(now)
     for f in confirmed:
         validate_finding(f)
     seq = next_seq(store)
-    mapping = {}
-    existing = {f["id"] for f in store["findings"]}
     for f in confirmed:
-        if FINAL_ID.match(f["id"]) and f["id"] not in existing:
-            mapping[f["id"]] = f["id"]
-            continue
-        seq[f["category"]] += 1
-        mapping[f["id"]] = f"{f['category']}-{seq[f['category']]:03d}"
+        m = FINAL_ID.match(f["id"])
+        if m:
+            seq[m.group(1)] = max(seq[m.group(1)], int(m.group(2)))
+    mapping, final_ids = {}, []
+    # Ids taken so far (store plus this batch): a repeated final id gets a fresh one, never a duplicate.
+    taken = {f["id"] for f in store["findings"]}
     for f in confirmed:
+        final = f["id"] if FINAL_ID.match(f["id"]) and f["id"] not in taken else None
+        while final is None or final in taken:
+            seq[f["category"]] += 1
+            final = f"{f['category']}-{seq[f['category']]:03d}"
+        taken.add(final)
+        final_ids.append(final)
+        mapping.setdefault(f["id"], final)
+    for f, final in zip(confirmed, final_ids):
         new = dict(f)
-        new["id"] = mapping[f["id"]]
+        new["id"] = final
         new["related"] = [
             {"id": mapping.get(r["id"], r["id"]), "relation": r["relation"]} for r in f.get("related", [])
         ]
-        new["status"] = f.get("status") if f.get("status") in ACTIVE else default_status
+        kept = ACTIVE | {"accepted-risk"} if keep_status else ACTIVE
+        new["status"] = f.get("status") if f.get("status") in kept else default_status
         new["history"] = list(f.get("history", []))
         if new["status"] == "introduced" and not any(h["event"] == "introduced" for h in new["history"]):
             new["history"].append({"at": now, "event": "introduced", "by": f.get("introducedBy", ""), "note": ""})
@@ -459,7 +471,8 @@ def render_coverage(store, state, lang="en"):
             continue
         model = f"{c['model']}/{c.get('effort', '?')}" if c.get("model") else "—"
         note = _cell(c.get("coverage") or c.get("reason") or "—")
-        out.append(f"| {label} | {c.get('status', '?')} | {model} | {note} |")
+        status = t["reused"] if c.get("status") == "reused" else c.get("status", "?")
+        out.append(f"| {label} | {status} | {model} | {note} |")
     voted = sum(1 for f in store["findings"] if f.get("verification"))
     out += ["", t["verified"].format(c=voted, r=len(store.get("rejected", []))), "", f"_{t['limits']}_", ""]
     return out
@@ -614,6 +627,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("merge")
     p.add_argument("--input", required=True, help="verifier output JSON ({confirmed, rejected}) or '-'")
+    p.add_argument("--keep-status", action="store_true", help="keep accepted-risk (reused.json from memory.py only)")
     p = sub.add_parser("update")
     p.add_argument("--input", required=True, help="recheck output JSON or '-'")
     p.add_argument("--group", required=True)
@@ -676,7 +690,7 @@ def main(argv=None):
             data = _read_json(args.input)
             confirmed = data.get("confirmed", []) if isinstance(data, dict) else data
             rejected = data.get("rejected", []) if isinstance(data, dict) else []
-            mapping = merge(store, confirmed, rejected, now=args.now)
+            mapping = merge(store, confirmed, rejected, now=args.now, keep_status=args.keep_status)
             save_store(args.findings, store, now_iso(args.now))
             print(json.dumps({"assigned": mapping, "rejected": len(rejected)}, indent=2))
         elif args.cmd == "update":

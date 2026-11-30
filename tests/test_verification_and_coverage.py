@@ -304,6 +304,25 @@ class CoverageReportTests(unittest.TestCase):
         self.assertIn("cambios sin commit", md)
         self.assertIn("no escaneada", md)
 
+    def test_reused_category_status_is_labelled_in_both_languages(self):
+        self.state["categories"]["A09"] = {"status": "reused", "coverage": "No relevant changes since abc1234; previous results reused."}
+        md = fx.render_markdown(self.store, ("A07",), state=self.state)
+        self.assertIn("| A09 Security Logging & Alerting Failures | reused | — | No relevant changes since abc1234;", md)
+        md = fx.render_markdown(self.store, ("A07",), lang="es", state=self.state)
+        self.assertIn("| reutilizada | — |", md)
+
+    def test_merge_keeps_accepted_risk_only_when_asked(self):
+        reused = dict(raw("A05-004"), status="accepted-risk", history=[{"at": NOW, "event": "accepted-risk", "by": "user", "note": "ok"}])
+        store = fx.load_store("missing.json")
+        fx.merge(store, [reused], now=NOW)
+        self.assertEqual(store["findings"][0]["status"], "open")
+        store = fx.load_store("missing.json")
+        fx.merge(store, [reused], now=NOW, keep_status=True)
+        self.assertEqual((store["findings"][0]["id"], store["findings"][0]["status"]), ("A05-004", "accepted-risk"))
+        store = fx.load_store("missing.json")
+        fx.merge(store, [dict(raw("A05-P001"), status="fixed")], now=NOW, keep_status=True)
+        self.assertEqual(store["findings"][0]["status"], "open")
+
     def test_report_without_state_has_no_coverage_section(self):
         self.assertNotIn("Scope and coverage", fx.render_markdown(self.store))
 

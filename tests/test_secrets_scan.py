@@ -164,9 +164,40 @@ class BuiltinFilteringTests(Base):
         for rel in ("tests/a.py", "test/b.py", "src/__tests__/c.js", "fixtures/d.json", "examples/e.py", "docs/f.md"):
             write(self.repo, rel, f'password = "{GENERIC_VALUE}"\n')
         write(self.repo, "tests/aws.py", f'KEY = "{AWS_KEY}"\n')
-        data, _, _ = self.scan("--tool", "builtin")
+        data, _, _ = self.scan("--tool", "builtin", "--include-tests")
         self.assertEqual(len(data["findings"]), 7)
         self.assertTrue(all(f["severity"] == "low" for f in data["findings"]))
+
+    def test_generic_matches_in_test_paths_are_dropped_by_default(self):
+        for rel in ("tests/a.py", "test/b.py", "src/__tests__/c.js", "spec/d.rb", "fixtures/e.json", "pkg/testdata/f.txt",
+                    "examples/g.py", "evals/fixtures/app/h.js", "src/db_test.go", "src/api.test.ts", "src/api.spec.js"):
+            write(self.repo, rel, f'password = "{GENERIC_VALUE}"\n')
+        write(self.repo, "tests/aws.py", f'KEY = "{AWS_KEY}"\n')
+        write(self.repo, "tests/key.pem", f"{PEM_HEADER}\nMIIEowIBAAKCAQEA\n")
+        write(self.repo, "docs/f.md", f'password = "{GENERIC_VALUE}"\n')
+        write(self.repo, "src/testing.py", f'password = "{GENERIC_VALUE}"\n')
+        data, _, _ = self.scan("--tool", "builtin")
+        got = sorted((f["location"]["file"], f["severity"]) for f in data["findings"])
+        self.assertEqual(got, [("docs/f.md", "low"), ("src/testing.py", "high"), ("tests/aws.py", "low"), ("tests/key.pem", "low")])
+
+    def test_generic_tool_hits_in_test_paths_are_dropped(self):
+        for rel in ("tests/a.py", "tests/b.py"):
+            write(self.repo, rel, "x = 1\n")
+        report = self.repo / "gl.json"
+        report.write_text(json.dumps([
+            {"RuleID": "generic-api-key", "File": "tests/a.py", "StartLine": 1, "Secret": "REDACTED"},
+            {"RuleID": "aws-access-token", "File": "tests/b.py", "StartLine": 1, "Secret": "REDACTED"},
+        ]), encoding="utf-8")
+        data, _, _ = self.scan("--input", str(report), "--tool", "gitleaks")
+        self.assertEqual([f["location"]["file"] for f in data["findings"]], ["tests/b.py"])
+
+    def test_ignore_file_excludes_paths(self):
+        write(self.repo, ".owasp-sentinelignore", "# third party\nthird_party/\n*.generated.js\n")
+        write(self.repo, "third_party/lib/a.js", f'const key = "{AWS_KEY}";\n')
+        write(self.repo, "web/x.generated.js", f'const key = "{AWS_KEY}";\n')
+        write(self.repo, "src/a.js", f'const key = "{AWS_KEY}";\n')
+        data, _, _ = self.scan("--tool", "builtin")
+        self.assertEqual([f["location"]["file"] for f in data["findings"]], ["src/a.js"])
 
 
 class EnvFileTests(Base):
@@ -239,7 +270,7 @@ class ToolInputTests(Base):
         ]
         path = self.repo / "gl.json"
         path.write_text(json.dumps(report), encoding="utf-8")
-        data, _, stdout = self.scan("--input", str(path))
+        data, _, stdout = self.scan("--input", str(path), "--include-tests")
         self.assertEqual(data["tool"], "gitleaks")
         self.assertEqual(len(data["findings"]), 2)
         aws, generic = data["findings"]
